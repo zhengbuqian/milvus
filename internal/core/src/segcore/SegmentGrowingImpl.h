@@ -548,6 +548,11 @@ class SegmentGrowingImpl : public SegmentGrowing {
         return growing_indexes_.MemoryUsage(field_id);
     }
 
+    void
+    RegisterGrowingIndexForTest(GrowingIndexSet::AppenderMap staged) {
+        growing_indexes_.RegisterBatch(std::move(staged));
+    }
+
     std::shared_ptr<ColumnInterface>
     GetColumn(FieldId field_id) const override {
         if (SystemProperty::Instance().IsSystem(field_id)) {

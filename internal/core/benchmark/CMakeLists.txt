@@ -74,3 +74,29 @@ target_link_libraries(bit_sliced_index_benchmark PRIVATE
         "${BSI_BENCHMARK_FMT_LIBRARY}")
 add_dependencies(bit_sliced_index_benchmark milvus_core)
 install(TARGETS bit_sliced_index_benchmark DESTINATION benchmark)
+
+# Growing hybrid scalar index versus the raw Exec filter path.
+# openssl_11_compat.c satisfies OpenSSL 1.1 names left undefined in
+# libmilvus-storage.so. OpenSSL 3 only provides those names as macros.
+add_executable(growing_hybrid_scalar_benchmark
+    GrowingHybridScalarBenchmark.cpp
+    openssl_11_compat.c)
+target_include_directories(growing_hybrid_scalar_benchmark PRIVATE
+    ${CMAKE_HOME_DIRECTORY}/src
+    ${CMAKE_HOME_DIRECTORY}/src/thirdparty
+    ${KNOWHERE_INCLUDE_DIR}
+    ${MILVUS_STORAGE_INCLUDE_DIR}
+    ${MILVUS_COMMON_INCLUDE_DIR})
+target_compile_definitions(growing_hybrid_scalar_benchmark PRIVATE
+    GROWING_HYBRID_BENCH_BUILD="${CMAKE_BUILD_TYPE}")
+target_link_libraries(growing_hybrid_scalar_benchmark PRIVATE
+    milvus_core
+    milvus_conan_deps
+    OpenSSL::SSL
+    OpenSSL::Crypto)
+if (LINUX)
+    target_link_options(growing_hybrid_scalar_benchmark PRIVATE
+        "LINKER:--allow-multiple-definition"
+        "LINKER:--export-dynamic")
+endif ()
+install(TARGETS growing_hybrid_scalar_benchmark DESTINATION benchmark)
