@@ -19,6 +19,7 @@
 #include <math.h>
 #include <simdjson.h>
 #include <algorithm>
+#include <cmath>
 #include <cstdint>
 #include <memory>
 #include <utility>
@@ -104,6 +105,7 @@ PhyTermFilterExpr::Eval(EvalCtx& context, VectorPtr& result) {
             break;
         }
         case DataType::VARCHAR:
+        case DataType::STRING:
         case DataType::TEXT: {
             result = ExecVisitorImpl<std::string_view>(context);
             break;
@@ -970,7 +972,74 @@ PhyTermFilterExpr::ExecVisitorImplForIndex() {
             TargetBitmap(real_batch_size, false),
             TargetBitmap(real_batch_size, true));
     }
-    auto res = ProcessIndexChunks<ReaderType>(execute_sub_batch, args->values_);
+    GrowingRowTailFn tail;
+    // JSON IN instantiates this template as std::string. Do not build a
+    // column scan for that type, and do not scan a JSON column as a scalar.
+    if constexpr (milvus::HasTargetType<T>) {
+        if (expr_->column_.data_type_ != DataType::JSON &&
+            !expr_->column_.element_level_) {
+            static_assert(std::is_same_v<T, ReaderType>);
+            // One ordered needle list for the whole tail. NaN is dropped
+            // before sort: IN(NaN) matches nothing, and NaN is not ordered.
+            std::vector<T> needles;
+            needles.reserve(args->values_.size());
+            for (const auto& value : args->values_) {
+                if constexpr (std::is_floating_point_v<T>) {
+                    if (std::isnan(value)) {
+                        continue;
+                    }
+                }
+                needles.push_back(value);
+            }
+            std::sort(needles.begin(), needles.end());
+            needles.erase(std::unique(needles.begin(), needles.end()),
+                          needles.end());
+            tail = [this, needles = std::move(needles)](int64_t begin,
+                                                        int64_t end,
+                                                        TargetBitmap& data,
+                                                        TargetBitmap& valid) {
+                if (begin >= end) {
+                    return;
+                }
+                for (int64_t row = begin; row < end; ++row) {
+                    valid[static_cast<size_t>(row)] = true;
+                }
+                ScanGrowingRawRange<T>(
+                    begin,
+                    end,
+                    [&](const T* src,
+                        ValidityView validity,
+                        int64_t n,
+                        int64_t row) {
+                        auto res = data.view(static_cast<size_t>(row),
+                                             static_cast<size_t>(n));
+                        auto valid_view =
+                            valid.view(static_cast<size_t>(row),
+                                       static_cast<size_t>(n));
+                        for (int64_t i = 0; i < n; ++i) {
+                            if (validity && !validity[i]) {
+                                res[static_cast<size_t>(i)] = false;
+                                valid_view[static_cast<size_t>(i)] = false;
+                                continue;
+                            }
+                            const T& value = src[i];
+                            if constexpr (std::is_floating_point_v<T>) {
+                                if (std::isnan(value)) {
+                                    res[static_cast<size_t>(i)] = false;
+                                    continue;
+                                }
+                            }
+                            const auto it = std::lower_bound(
+                                needles.begin(), needles.end(), value);
+                            res[static_cast<size_t>(i)] =
+                                it != needles.end() && *it == value;
+                        }
+                    });
+            };
+        }
+    }
+    auto res =
+        ProcessIndexChunksWithTail<ReaderType>(execute_sub_batch, tail, args->values_);
     AssertInfo(res->size() == real_batch_size,
                "internal error: expr processed rows {} not equal "
                "expect batch size {}",
@@ -1016,7 +1085,52 @@ PhyTermFilterExpr::ExecVisitorImplForIndex<bool>() {
             TargetBitmap(real_batch_size, false),
             TargetBitmap(real_batch_size, true));
     }
-    auto res = ProcessIndexChunks<bool>(execute_sub_batch, args->values_);
+    GrowingRowTailFn tail;
+    if (expr_->column_.data_type_ != DataType::JSON &&
+        !expr_->column_.element_level_) {
+        bool has_false = false;
+        bool has_true = false;
+        for (const auto value : args->values_) {
+            if (value == 0) {
+                has_false = true;
+            } else {
+                has_true = true;
+            }
+        }
+        tail = [this, has_false, has_true](int64_t begin,
+                                           int64_t end,
+                                           TargetBitmap& data,
+                                           TargetBitmap& valid) {
+            if (begin >= end) {
+                return;
+            }
+            for (int64_t row = begin; row < end; ++row) {
+                valid[static_cast<size_t>(row)] = true;
+            }
+            ScanGrowingRawRange<bool>(
+                begin,
+                end,
+                [&](const bool* src,
+                    ValidityView validity,
+                    int64_t n,
+                    int64_t row) {
+                    auto res = data.view(static_cast<size_t>(row),
+                                         static_cast<size_t>(n));
+                    auto valid_view = valid.view(static_cast<size_t>(row),
+                                                 static_cast<size_t>(n));
+                    for (int64_t i = 0; i < n; ++i) {
+                        if (validity && !validity[i]) {
+                            res[static_cast<size_t>(i)] = false;
+                            valid_view[static_cast<size_t>(i)] = false;
+                            continue;
+                        }
+                        res[static_cast<size_t>(i)] =
+                            src[i] ? has_true : has_false;
+                    }
+                });
+        };
+    }
+    auto res = ProcessIndexChunksWithTail<bool>(execute_sub_batch, tail, args->values_);
     return res;
 }
 

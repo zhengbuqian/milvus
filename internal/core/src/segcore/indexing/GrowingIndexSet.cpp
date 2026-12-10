@@ -19,14 +19,17 @@
 #include <cmath>
 #include <functional>
 #include <limits>
+#include <memory>
 #include <mutex>
 #include <span>
 #include <string>
+#include <type_traits>
 #include <utility>
 
 #include "common/EasyAssert.h"
 #include "index/contracts/query/IVectorReader.h"
 #include "index/growing/GrowingVectorSource.h"
+#include "index/growing/HybridGrowingScalarIndex.h"
 #include "index/growing/KnowhereGrowingVectorIndex.h"
 #include "index/growing/RTreeGrowingSpatialIndex.h"
 #include "index/growing/TantivyGrowingTextIndex.h"
@@ -189,6 +192,222 @@ UniqueFieldId(int64_t segment_id, FieldId field_id) {
     return std::to_string(segment_id) + "_" + std::to_string(field_id.get());
 }
 
+bool
+IsGrowingScalarIndexType(const std::string& type) {
+    return type == "STL_SORT" || type == "STLSORT" || type == "BITMAP" ||
+           type == "HYBRID" || type == "AUTOINDEX";
+}
+
+bool
+IsGrowingScalarDataType(DataType data_type) {
+    switch (data_type) {
+        case DataType::BOOL:
+        case DataType::INT8:
+        case DataType::INT16:
+        case DataType::INT32:
+        case DataType::INT64:
+        case DataType::TIMESTAMPTZ:
+        case DataType::FLOAT:
+        case DataType::DOUBLE:
+        case DataType::VARCHAR:
+        case DataType::STRING:
+            return true;
+        default:
+            return false;
+    }
+}
+
+template <typename StorageT>
+std::unique_ptr<index::IGrowingIndex>
+MakeHybridGrowingScalar(DataType logical,
+                        const VectorBase* raw,
+                        const SegcoreConfig& config) {
+    using Index = index::HybridGrowingScalarIndex<StorageT>;
+    using BatchT = typename Index::BatchT;
+    auto* typed = dynamic_cast<const ConcurrentVector<StorageT>*>(raw);
+    AssertInfo(typed != nullptr,
+               "growing scalar column storage does not match {}",
+               logical);
+    typename Index::ColumnSource source =
+        [typed](int64_t begin,
+                int64_t end,
+                const typename Index::VisitFn& visit) {
+            AssertInfo(end >= begin, "growing scalar source range is inverted");
+            if (begin == end) {
+                return;
+            }
+            const auto chunk_rows = typed->get_size_per_chunk();
+            AssertInfo(chunk_rows > 0, "growing scalar source has no chunk size");
+            AssertInfo(typed->elements_per_row() == 1,
+                       "growing scalar source is not one value per row");
+            auto snap = typed->acquire_chunks();
+            const bool mapping = typed->is_mapping_storage();
+            for (int64_t offset = begin; offset < end;) {
+                const auto chunk_id = offset / chunk_rows;
+                const auto within = offset % chunk_rows;
+                const auto count =
+                    std::min<int64_t>(end - offset, chunk_rows - within);
+                std::unique_ptr<bool[]> valid(
+                    new bool[static_cast<size_t>(count)]);
+                typed->bulk_is_valid_range(offset, count, valid.get());
+                if constexpr (std::is_same_v<StorageT, std::string>) {
+                    AssertInfo(!mapping,
+                               "growing string source cannot use compact "
+                               "mapping");
+                    if (typed->is_mmap()) {
+                        const auto* views =
+                            static_cast<const std::string_view*>(
+                                typed->get_chunk_data(snap, chunk_id)) +
+                            within;
+                        for (int64_t i = 0; i < count; ++i) {
+                            const bool slot_valid =
+                                valid[static_cast<size_t>(i)];
+                            visit(offset + i,
+                                  slot_valid,
+                                  slot_valid ? views[i] : std::string_view{});
+                        }
+                    } else {
+                        const auto* strings = static_cast<const std::string*>(
+                            typed->get_chunk_data(snap, chunk_id));
+                        for (int64_t i = 0; i < count; ++i) {
+                            const bool slot_valid =
+                                valid[static_cast<size_t>(i)];
+                            visit(offset + i,
+                                  slot_valid,
+                                  slot_valid ? std::string_view(
+                                                   strings[within + i])
+                                             : std::string_view{});
+                        }
+                    }
+                } else if (!mapping) {
+                    const auto* data =
+                        static_cast<const StorageT*>(
+                            typed->get_chunk_data(snap, chunk_id)) +
+                        within;
+                    for (int64_t i = 0; i < count; ++i) {
+                        const bool slot_valid = valid[static_cast<size_t>(i)];
+                        visit(offset + i,
+                              slot_valid,
+                              slot_valid ? data[i] : BatchT{});
+                    }
+                } else {
+                    for (int64_t i = 0; i < count; ++i) {
+                        const auto row = offset + i;
+                        if (!valid[static_cast<size_t>(i)]) {
+                            visit(row, false, BatchT{});
+                            continue;
+                        }
+                        const auto physical = typed->get_physical_offset(row);
+                        if (physical < 0) {
+                            visit(row, false, BatchT{});
+                            continue;
+                        }
+                        const auto* element =
+                            typed->get_physical_element(snap, physical);
+                        if (element == nullptr) {
+                            visit(row, false, BatchT{});
+                            continue;
+                        }
+                        visit(row, true, *element);
+                    }
+                }
+                offset += count;
+            }
+        };
+    index::HybridGrowingScalarOptions options{
+        .build_threshold = config.get_growing_scalar_index_build_threshold(),
+        .cardinality_limit =
+            config.get_growing_scalar_index_cardinality_limit(),
+        .publish_window_rows =
+            config.get_growing_scalar_index_publish_window_rows(),
+    };
+    return std::make_unique<Index>(logical, options, std::move(source));
+}
+
+std::optional<GrowingIndexSet::Appender>
+StageScalarAppender(const FieldMeta& field_meta,
+                    const IndexMetaPtr& index_meta,
+                    const SegcoreConfig& segcore_config,
+                    const VectorBase* field_raw_data,
+                    std::optional<FieldId> primary_field_id) {
+    if (!segcore_config.get_enable_growing_scalar_index()) {
+        return std::nullopt;
+    }
+    const bool growing_mmap_enabled = storage::MmapManager::GetInstance()
+                                          .GetMmapConfig()
+                                          .GetEnableGrowingMmap();
+    if (growing_mmap_enabled || index_meta == nullptr ||
+        !index_meta->HasField(field_meta.get_id())) {
+        return std::nullopt;
+    }
+    if (primary_field_id.has_value() &&
+        *primary_field_id == field_meta.get_id()) {
+        return std::nullopt;
+    }
+    const auto data_type = field_meta.get_data_type();
+    if (!IsGrowingScalarDataType(data_type)) {
+        return std::nullopt;
+    }
+    const auto& params =
+        index_meta->GetFieldIndexMeta(field_meta.get_id()).GetIndexParams();
+    const auto type_it = params.find(knowhere::meta::INDEX_TYPE);
+    if (type_it == params.end() ||
+        !IsGrowingScalarIndexType(type_it->second)) {
+        return std::nullopt;
+    }
+    AssertInfo(field_raw_data != nullptr,
+               "growing scalar field {} has no raw column",
+               field_meta.get_id().get());
+
+    std::unique_ptr<index::IGrowingIndex> owner;
+    switch (data_type) {
+        case DataType::BOOL:
+            owner = MakeHybridGrowingScalar<bool>(
+                data_type, field_raw_data, segcore_config);
+            break;
+        case DataType::INT8:
+            owner = MakeHybridGrowingScalar<int8_t>(
+                data_type, field_raw_data, segcore_config);
+            break;
+        case DataType::INT16:
+            owner = MakeHybridGrowingScalar<int16_t>(
+                data_type, field_raw_data, segcore_config);
+            break;
+        case DataType::INT32:
+            owner = MakeHybridGrowingScalar<int32_t>(
+                data_type, field_raw_data, segcore_config);
+            break;
+        case DataType::INT64:
+        case DataType::TIMESTAMPTZ:
+            owner = MakeHybridGrowingScalar<int64_t>(
+                data_type, field_raw_data, segcore_config);
+            break;
+        case DataType::FLOAT:
+            owner = MakeHybridGrowingScalar<float>(
+                data_type, field_raw_data, segcore_config);
+            break;
+        case DataType::DOUBLE:
+            owner = MakeHybridGrowingScalar<double>(
+                data_type, field_raw_data, segcore_config);
+            break;
+        case DataType::VARCHAR:
+        case DataType::STRING:
+            owner = MakeHybridGrowingScalar<std::string>(
+                data_type, field_raw_data, segcore_config);
+            break;
+        default:
+            return std::nullopt;
+    }
+    index::ReaderCaps caps;
+    caps.predicate = true;
+    caps.pattern_match =
+        data_type == DataType::VARCHAR || data_type == DataType::STRING;
+    caps.value_lookup = false;
+    caps.exact = true;
+    return GrowingIndexSet::Appender(
+        field_meta.get_id(), caps, std::move(owner));
+}
+
 FieldIndexCapability
 MakeCapability(FieldId field_id,
                index::ReaderCaps caps,
@@ -256,7 +475,8 @@ GrowingIndexSet::Initialize(const Schema& schema,
                                       index_meta,
                                       segcore_config,
                                       segment_id,
-                                      insert_record.get_data_base(field_id));
+                                      insert_record.get_data_base(field_id),
+                                      schema.get_primary_field_id());
         if (appender.has_value()) {
             staged.emplace(field_id, std::move(*appender));
         }
@@ -269,7 +489,8 @@ GrowingIndexSet::StageAppender(const FieldMeta& field_meta,
                                const IndexMetaPtr& index_meta,
                                const SegcoreConfig& segcore_config,
                                int64_t segment_id,
-                               const VectorBase* field_raw_data) const {
+                               const VectorBase* field_raw_data,
+                               std::optional<FieldId> primary_field_id) const {
     if (field_meta.enable_match()) {
         const auto unique_id = UniqueFieldId(segment_id, field_meta.get_id());
         const auto analyzer_params = field_meta.get_analyzer_params();
@@ -284,6 +505,14 @@ GrowingIndexSet::StageAppender(const FieldMeta& field_meta,
                 elements ? DataType::VARCHAR : field_meta.get_data_type(),
                 kGrowingTextCommitIntervalMs,
                 elements ? index::Domain::Element : index::Domain::Row));
+    }
+
+    if (auto scalar = StageScalarAppender(field_meta,
+                                          index_meta,
+                                          segcore_config,
+                                          field_raw_data,
+                                          primary_field_id)) {
+        return scalar;
     }
 
     if (field_meta.get_data_type() == DataType::GEOMETRY &&
@@ -484,6 +713,16 @@ GrowingIndexSet::Capability(FieldId field_id) const {
     }
 
     return it->second.capability;
+}
+
+int64_t
+GrowingIndexSet::MemoryUsage(FieldId field_id) const {
+    std::shared_lock lock(mutex_);
+    auto it = appenders_.find(field_id);
+    if (it == appenders_.end() || !it->second.owner) {
+        return 0;
+    }
+    return it->second.owner->MemoryUsage();
 }
 
 }  // namespace milvus::segcore

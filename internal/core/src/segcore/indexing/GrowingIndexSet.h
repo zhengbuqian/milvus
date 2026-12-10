@@ -86,7 +86,12 @@ class GrowingIndexSet {
                   const IndexMetaPtr& index_meta,
                   const SegcoreConfig& segcore_config,
                   int64_t segment_id,
-                  const VectorBase* field_raw_data = nullptr) const;
+                  const VectorBase* field_raw_data = nullptr,
+                  std::optional<FieldId> primary_field_id = std::nullopt) const;
+
+    // Bytes of a scalar or vector growing owner. Zero when the field has none.
+    int64_t
+    MemoryUsage(FieldId field_id) const;
 
     // All nodes and rollback bookkeeping are allocated before appenders_ is
     // changed. A failure leaves the shared map unchanged.

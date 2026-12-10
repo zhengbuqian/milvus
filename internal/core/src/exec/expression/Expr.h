@@ -23,6 +23,7 @@
 #include <chrono>
 #include <cmath>
 #include <exception>
+#include <functional>
 #include <limits>
 #include <memory>
 #include <mutex>
@@ -1058,8 +1059,10 @@ class SegmentExpr : public Expr {
         AssertInfo(null_reader_ != nullptr,
                    "selected index does not expose null predicates");
         if (!cached_index_valid_res_) {
+            auto bitmap = null_reader_->IsNotNull();
+            AlignGrowingValidity(bitmap);
             cached_index_valid_res_ =
-                std::make_shared<TargetBitmap>(null_reader_->IsNotNull());
+                std::make_shared<TargetBitmap>(std::move(bitmap));
             cached_index_all_valid_ = cached_index_valid_res_->all();
         }
         return *cached_index_valid_res_;
@@ -1165,7 +1168,13 @@ class SegmentExpr : public Expr {
             valid_res.set();
         } else {
             for (auto i = 0; i < input->size(); ++i) {
-                valid_res[i] = valid_result[(*input)[i]];
+                const auto offset = (*input)[i];
+                AssertInfo(offset >= 0 &&
+                               static_cast<size_t>(offset) < valid_result.size(),
+                           "offset {} is outside index validity of {} rows",
+                           offset,
+                           valid_result.size());
+                valid_res[i] = valid_result[static_cast<size_t>(offset)];
             }
         }
         auto result = std::move(func.template operator()<FilterType::random>(
@@ -1187,7 +1196,13 @@ class SegmentExpr : public Expr {
         const auto& validity = GetCachedIndexValidBitmap();
         if (!cached_index_all_valid_) {
             for (size_t i = 0; i < input->size(); ++i) {
-                valid_res[i] = validity[(*input)[i]];
+                const auto offset = (*input)[i];
+                AssertInfo(offset >= 0 &&
+                               static_cast<size_t>(offset) < validity.size(),
+                           "offset {} is outside index validity of {} rows",
+                           offset,
+                           validity.size());
+                valid_res[i] = validity[static_cast<size_t>(offset)];
             }
         }
         auto result = func.template operator()<FilterType::random>(
@@ -2392,11 +2407,180 @@ class SegmentExpr : public Expr {
         return processed_size;
     }
 
+    // Fills predicate data and validity on [begin, end) of bitmaps already
+    // sized to active_count_. Rows before begin are the published index.
+    using GrowingRowTailFn = std::function<void(
+        int64_t begin, int64_t end, TargetBitmap& data, TargetBitmap& valid)>;
+
+    bool
+    ShouldAlignGrowingIndex() const {
+        return segment_ != nullptr &&
+               segment_->type() == SegmentType::Growing &&
+               !selected_element_level_result_;
+    }
+
+    // Clip a pin that runs past the visible prefix. When the pin stops early,
+    // extend both bitmaps with UNKNOWN and let tail write the raw suffix.
+    // A null tail leaves that suffix UNKNOWN. Do not call this on a bitmap
+    // that was already extended: a second clip would drop the suffix.
+    void
+    AlignGrowingPredicate(TargetBitmap& data,
+                          TargetBitmap& valid,
+                          const GrowingRowTailFn* tail) {
+        if (!ShouldAlignGrowingIndex()) {
+            return;
+        }
+        const auto covered = selected_covered_row_end_;
+        const auto active = active_count_;
+        AssertInfo(covered >= 0 && active >= 0,
+                   "growing index coverage is negative");
+        if (static_cast<int64_t>(data.size()) > covered) {
+            data.resize(static_cast<size_t>(covered));
+        }
+        if (static_cast<int64_t>(valid.size()) > covered) {
+            valid.resize(static_cast<size_t>(covered));
+        }
+        AssertInfo(static_cast<int64_t>(data.size()) >= covered,
+                   "growing index data covers {} rows, query needs {}",
+                   data.size(),
+                   covered);
+        AssertInfo(static_cast<int64_t>(valid.size()) >= covered,
+                   "growing index validity covers {} rows, query needs {}",
+                   valid.size(),
+                   covered);
+        if (covered >= active) {
+            return;
+        }
+        data.resize(static_cast<size_t>(active), false);
+        valid.resize(static_cast<size_t>(active), false);
+        if (tail != nullptr && *tail) {
+            (*tail)(covered, active, data, valid);
+        }
+    }
+
+    // Validity-only align. The tail is the raw column, which is the right
+    // oracle for IS NULL / IS NOT NULL. Predicate UNKNOWN must not come here:
+    // filling validity without data would turn UNKNOWN into FALSE.
+    void
+    AlignGrowingValidity(TargetBitmap& valid) {
+        if (!ShouldAlignGrowingIndex()) {
+            return;
+        }
+        const auto covered = selected_covered_row_end_;
+        const auto active = active_count_;
+        AssertInfo(covered >= 0 && active >= 0,
+                   "growing index coverage is negative");
+        if (static_cast<int64_t>(valid.size()) > covered) {
+            valid.resize(static_cast<size_t>(covered));
+        }
+        AssertInfo(static_cast<int64_t>(valid.size()) >= covered,
+                   "growing index validity covers {} rows, query needs {}",
+                   valid.size(),
+                   covered);
+        if (covered >= active) {
+            return;
+        }
+        valid.resize(static_cast<size_t>(active), false);
+        FillGrowingValidityTail(valid, covered, active);
+    }
+
+    void
+    FillGrowingValidityTail(TargetBitmap& valid,
+                            int64_t begin,
+                            int64_t end) const {
+        if (begin >= end) {
+            return;
+        }
+        for (int64_t row = begin; row < end; ++row) {
+            valid[static_cast<size_t>(row)] = true;
+        }
+        const auto resources = CaptureDataScanResources();
+        AssertInfo(resources.first != nullptr,
+                   "field {} has no column for a growing validity tail",
+                   field_id_.get());
+        if (!resources.first->IsNullable()) {
+            return;
+        }
+        auto cursor = resources.first->Scan(
+            op_ctx_,
+            ScanOptions::ForData(begin, ColumnInterface::TargetType::None));
+        AssertInfo(cursor != nullptr,
+                   "field {} does not support a growing validity tail",
+                   field_id_.get());
+        int64_t processed = 0;
+        const auto total = end - begin;
+        ScanBatch batch;
+        while (processed < total) {
+            const auto limit = total - processed;
+            AssertInfo(cursor->Next(limit,
+                                    ScanReadMode::ValidityOnly,
+                                    &batch) &&
+                           batch.row_id_start == begin + processed &&
+                           batch.size > 0 && batch.size <= limit,
+                       "incomplete growing validity tail for field {} at {}",
+                       field_id_.get(),
+                       begin + processed);
+            AssertInfo(batch.size <= std::numeric_limits<int>::max(),
+                       "growing validity tail batch is too large");
+            auto view = valid.view(static_cast<size_t>(batch.row_id_start),
+                                   static_cast<size_t>(batch.size));
+            ApplyValidMask(
+                batch.validity, view, view, static_cast<int>(batch.size));
+            processed += batch.size;
+        }
+    }
+
+    template <typename T, typename Fn>
+    void
+    ScanGrowingRawRange(int64_t begin, int64_t end, Fn&& fn) const {
+        if (begin >= end) {
+            return;
+        }
+        const auto resources = CaptureDataScanResources();
+        AssertInfo(resources.first != nullptr,
+                   "field {} has no column for a growing raw tail",
+                   field_id_.get());
+        auto cursor = resources.first->Scan(
+            op_ctx_,
+            ScanOptions::ForData(begin, milvus::TargetTypeOf<T>()));
+        AssertInfo(cursor != nullptr,
+                   "field {} does not support a growing raw tail",
+                   field_id_.get());
+        int64_t processed = 0;
+        const auto total = end - begin;
+        ScanBatch batch;
+        while (processed < total) {
+            const auto limit = total - processed;
+            AssertInfo(cursor->Next(limit,
+                                    ScanReadMode::DataAndValidity,
+                                    &batch) &&
+                           batch.row_id_start == begin + processed &&
+                           batch.size > 0 && batch.size <= limit &&
+                           !batch.data_skipped && !batch.values.empty(),
+                       "incomplete growing raw tail for field {} at {}",
+                       field_id_.get(),
+                       begin + processed);
+            fn(batch.values.template data_as<T>(),
+               batch.validity,
+               batch.size,
+               batch.row_id_start);
+            processed += batch.size;
+        }
+    }
+
     // ProcessIndexChunks: execute index query and batch results
     template <typename T, typename FUNC, typename... ValTypes>
     VectorPtr
     ProcessIndexChunks(FUNC func, const ValTypes&... values) {
-        return ProcessIndexChunksImpl<T>(func, false, values...);
+        return ProcessIndexChunksImpl<T>(func, false, nullptr, values...);
+    }
+
+    template <typename T, typename FUNC, typename... ValTypes>
+    VectorPtr
+    ProcessIndexChunksWithTail(FUNC func,
+                               const GrowingRowTailFn& tail,
+                               const ValTypes&... values) {
+        return ProcessIndexChunksImpl<T>(func, false, &tail, values...);
     }
 
     // ProcessIndexChunks with func_returns_row_level flag
@@ -2405,7 +2589,7 @@ class SegmentExpr : public Expr {
     template <typename T, typename FUNC, typename... ValTypes>
     VectorPtr
     ProcessIndexChunksWithRowLevel(FUNC func, const ValTypes&... values) {
-        return ProcessIndexChunksImpl<T>(func, true, values...);
+        return ProcessIndexChunksImpl<T>(func, true, nullptr, values...);
     }
 
     TargetBitmap
@@ -2461,6 +2645,7 @@ class SegmentExpr : public Expr {
     VectorPtr
     ProcessIndexChunksImpl(FUNC func,
                            bool func_returns_row_level,
+                           const GrowingRowTailFn* tail,
                            const ValTypes&... values) {
         AssertInfo(num_index_chunk_ == 1,
                    "scalar index should have exactly 1 chunk, got {}",
@@ -2495,6 +2680,7 @@ class SegmentExpr : public Expr {
                             null_reader_ != nullptr,
                             "selected predicate reader has no null reader");
                         valid_res = null_reader_->IsNotNull();
+                        AlignGrowingPredicate(res, valid_res, tail);
                     }
                     return {std::move(res), std::move(valid_res)};
                 },
@@ -2653,7 +2839,15 @@ class SegmentExpr : public Expr {
                     const auto& res = GetCachedIndexValidBitmap();
                     if (!cached_index_all_valid_) {
                         for (auto i = 0; i < batch_size; ++i) {
-                            valid_result[i] = res[input[i]];
+                            const auto offset = input[i];
+                            AssertInfo(
+                                offset >= 0 && static_cast<size_t>(offset) <
+                                                   res.size(),
+                                "offset {} is outside index validity of {} "
+                                "rows",
+                                offset,
+                                res.size());
+                            valid_result[i] = res[static_cast<size_t>(offset)];
                         }
                     }  // else: valid_result is already all-set
                 }
@@ -2722,8 +2916,10 @@ class SegmentExpr : public Expr {
         if (cached_index_chunk_id_ != 0) {
             AssertInfo(null_reader_ != nullptr,
                        "selected index does not expose null predicates");
+            auto bitmap = null_reader_->IsNotNull();
+            AlignGrowingValidity(bitmap);
             cached_index_chunk_valid_res_ =
-                std::make_shared<TargetBitmap>(null_reader_->IsNotNull());
+                std::make_shared<TargetBitmap>(std::move(bitmap));
             cached_index_chunk_id_ = 0;
         }
 

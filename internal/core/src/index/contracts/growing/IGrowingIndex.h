@@ -127,6 +127,14 @@ class IGrowingIndex {
     virtual std::string
     Family() const = 0;
 
+    // Bytes retained by the owner. Pins that still hold an older snapshot are
+    // extra and are not included. Families without a separate index copy
+    // report zero.
+    virtual int64_t
+    MemoryUsage() const {
+        return 0;
+    }
+
  protected:
     // The writer must serialize append/publication work and supply an Index
     // record whose Count, validity/offset mapping, dependency lifetime and

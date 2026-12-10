@@ -217,6 +217,7 @@ PhyUnaryRangeFilterExpr::Eval(EvalCtx& context, VectorPtr& result) {
             break;
         }
         case DataType::VARCHAR:
+        case DataType::STRING:
         case DataType::TEXT: {
             result = ExecRangeVisitorImpl<std::string_view>(context);
             break;
@@ -1665,7 +1666,114 @@ PhyUnaryRangeFilterExpr::ExecRangeVisitorImplForIndex() {
         return res;
     };
     const IndexInnerType& val = value_arg_.GetValue<IndexInnerType>();
-    auto res = ProcessIndexChunks<T>(execute_sub_batch, val);
+    GrowingRowTailFn tail;
+    // JSON string indexes instantiate this template as std::string. The
+    // column scanner only accepts string_view, so that path keeps an empty
+    // tail and pads uncovered rows as UNKNOWN.
+    if constexpr (milvus::HasTargetType<T>) {
+        if (expr_->column_.data_type_ != DataType::JSON &&
+            !expr_->column_.element_level_) {
+            tail =
+        [this, op_type, &val](int64_t begin,
+                              int64_t end,
+                              TargetBitmap& data,
+                              TargetBitmap& valid) {
+            if (begin >= end) {
+                return;
+            }
+            for (int64_t row = begin; row < end; ++row) {
+                valid[static_cast<size_t>(row)] = true;
+            }
+            EnsureRegexScanCache();
+            EnsureLikeMatcherCache();
+            const auto* regex_matcher = cached_regex_matcher_.get();
+            const auto* volnitsky = cached_volnitsky_searcher_.get();
+            const auto* like_matcher = cached_like_matcher_.get();
+            ScanGrowingRawRange<T>(
+                begin,
+                end,
+                [&](const T* src,
+                    ValidityView validity,
+                    int64_t n,
+                    int64_t row) {
+                    auto res = data.view(static_cast<size_t>(row),
+                                         static_cast<size_t>(n));
+                    auto valid_view = valid.view(static_cast<size_t>(row),
+                                                 static_cast<size_t>(n));
+                    const auto size = static_cast<size_t>(n);
+                    TargetBitmapView empty_input;
+                    switch (op_type) {
+                        case proto::plan::GreaterThan: {
+                            UnaryElementFunc<T, proto::plan::GreaterThan> func;
+                            func(src, size, val, res, empty_input, 0, nullptr);
+                            break;
+                        }
+                        case proto::plan::GreaterEqual: {
+                            UnaryElementFunc<T, proto::plan::GreaterEqual> func;
+                            func(src, size, val, res, empty_input, 0, nullptr);
+                            break;
+                        }
+                        case proto::plan::LessThan: {
+                            UnaryElementFunc<T, proto::plan::LessThan> func;
+                            func(src, size, val, res, empty_input, 0, nullptr);
+                            break;
+                        }
+                        case proto::plan::LessEqual: {
+                            UnaryElementFunc<T, proto::plan::LessEqual> func;
+                            func(src, size, val, res, empty_input, 0, nullptr);
+                            break;
+                        }
+                        case proto::plan::Equal: {
+                            UnaryElementFunc<T, proto::plan::Equal> func;
+                            func(src, size, val, res, empty_input, 0, nullptr);
+                            break;
+                        }
+                        case proto::plan::NotEqual: {
+                            UnaryElementFunc<T, proto::plan::NotEqual> func;
+                            func(src, size, val, res, empty_input, 0, nullptr);
+                            break;
+                        }
+                        case proto::plan::PrefixMatch: {
+                            UnaryElementFunc<T, proto::plan::PrefixMatch> func;
+                            func(src, size, val, res, empty_input, 0, nullptr);
+                            break;
+                        }
+                        case proto::plan::PostfixMatch: {
+                            UnaryElementFunc<T, proto::plan::PostfixMatch> func;
+                            func(src, size, val, res, empty_input, 0, nullptr);
+                            break;
+                        }
+                        case proto::plan::InnerMatch: {
+                            UnaryElementFunc<T, proto::plan::InnerMatch> func;
+                            func(src, size, val, res, empty_input, 0, nullptr);
+                            break;
+                        }
+                        case proto::plan::Match: {
+                            UnaryElementFuncForMatch<T> func;
+                            func.matcher = like_matcher;
+                            func(src, size, val, res, empty_input, 0, nullptr);
+                            break;
+                        }
+                        case proto::plan::RegexMatch: {
+                            UnaryElementFuncForRegexMatch<T> func;
+                            func.matcher = regex_matcher;
+                            func.searcher = volnitsky;
+                            func(src, size, val, res, empty_input, 0, nullptr);
+                            break;
+                        }
+                        default:
+                            ThrowInfo(UnexpectedError,
+                                      "unsupported operator type for unary "
+                                      "growing tail: {}",
+                                      op_type);
+                    }
+                    ApplyValidMask(
+                        validity, res, valid_view, static_cast<int>(n));
+                });
+            };
+        }
+    }
+    auto res = ProcessIndexChunksWithTail<T>(execute_sub_batch, tail, val);
     AssertInfo(res->size() == real_batch_size,
                "internal error: expr processed rows {} not equal "
                "expect batch size {}",

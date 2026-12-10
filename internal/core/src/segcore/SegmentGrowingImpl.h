@@ -541,6 +541,13 @@ class SegmentGrowingImpl : public SegmentGrowing {
         return growing_indexes_.PinSnapshot(op_ctx, field_id);
     }
 
+    // Bytes counted by the growing scalar owner. Zero when the field has none.
+    // This is the sealed counter, not the 1.2x segment resource estimate.
+    int64_t
+    GrowingIndexMemoryUsage(FieldId field_id) const {
+        return growing_indexes_.MemoryUsage(field_id);
+    }
+
     std::shared_ptr<ColumnInterface>
     GetColumn(FieldId field_id) const override {
         if (SystemProperty::Instance().IsSystem(field_id)) {

@@ -83,7 +83,8 @@ PhyNullExpr::Eval(EvalCtx& context, VectorPtr& result) {
             result = ExecVisitorImpl<int64_t>(input);
             break;
         }
-        case DataType::VARCHAR: {
+        case DataType::VARCHAR:
+        case DataType::STRING: {
             result = ExecVisitorImpl<std::string_view>(input);
             break;
         }

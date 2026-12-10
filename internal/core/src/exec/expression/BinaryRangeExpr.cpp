@@ -81,7 +81,8 @@ PhyBinaryRangeFilterExpr::Eval(EvalCtx& context, VectorPtr& result) {
             result = ExecRangeVisitorImpl<int32_t>(context);
             break;
         }
-        case DataType::INT64: {
+        case DataType::INT64:
+        case DataType::TIMESTAMPTZ: {
             result = ExecRangeVisitorImpl<int64_t>(context);
             break;
         }
@@ -93,7 +94,8 @@ PhyBinaryRangeFilterExpr::Eval(EvalCtx& context, VectorPtr& result) {
             result = ExecRangeVisitorImpl<double>(context);
             break;
         }
-        case DataType::VARCHAR: {
+        case DataType::VARCHAR:
+        case DataType::STRING: {
             result = ExecRangeVisitorImpl<std::string_view>(context);
             break;
         }
@@ -423,24 +425,114 @@ PhyBinaryRangeFilterExpr::ExecRangeVisitorImplForIndex(OffsetVector* input) {
             BinaryRangeIndexFunc<T> func;
             return func(reader, val1, val2, lower_inclusive, upper_inclusive);
         };
+    GrowingRowTailFn tail;
+    // The lambda is instantiated with this function. JSON calls this
+    // template as std::string, which the column scanner cannot take.
+    // Keep that path on an empty tail so uncovered rows stay UNKNOWN.
+    if constexpr (milvus::HasTargetType<T>) {
+        if (expr_->column_.data_type_ != DataType::JSON &&
+            !expr_->column_.element_level_) {
+            tail = [val1, val2, lower_inclusive, upper_inclusive, this](
+                   int64_t begin,
+                   int64_t end,
+                   TargetBitmap& data,
+                   TargetBitmap& valid) {
+            if (begin >= end) {
+                return;
+            }
+            for (int64_t row = begin; row < end; ++row) {
+                valid[static_cast<size_t>(row)] = true;
+            }
+            ScanGrowingRawRange<T>(
+                begin,
+                end,
+                [&](const T* src,
+                    ValidityView validity,
+                    int64_t n,
+                    int64_t row) {
+                    auto res = data.view(static_cast<size_t>(row),
+                                         static_cast<size_t>(n));
+                    auto valid_view = valid.view(static_cast<size_t>(row),
+                                                 static_cast<size_t>(n));
+                    const auto size = static_cast<size_t>(n);
+                    TargetBitmapView empty_input;
+                    if (lower_inclusive && upper_inclusive) {
+                        BinaryRangeElementFunc<T, true, true> func;
+                        func(val1,
+                             val2,
+                             src,
+                             size,
+                             res,
+                             empty_input,
+                             0,
+                             nullptr);
+                    } else if (lower_inclusive && !upper_inclusive) {
+                        BinaryRangeElementFunc<T, true, false> func;
+                        func(val1,
+                             val2,
+                             src,
+                             size,
+                             res,
+                             empty_input,
+                             0,
+                             nullptr);
+                    } else if (!lower_inclusive && upper_inclusive) {
+                        BinaryRangeElementFunc<T, false, true> func;
+                        func(val1,
+                             val2,
+                             src,
+                             size,
+                             res,
+                             empty_input,
+                             0,
+                             nullptr);
+                    } else {
+                        BinaryRangeElementFunc<T, false, false> func;
+                        func(val1,
+                             val2,
+                             src,
+                             size,
+                             res,
+                             empty_input,
+                             0,
+                             nullptr);
+                    }
+                    ApplyValidMask(
+                        validity, res, valid_view, static_cast<int>(n));
+                });
+            };
+        }
+    }
     if (input != nullptr) {
         if (cached_result_ == nullptr) {
             const auto* reader = PredicateReader<ReaderType>();
             AssertInfo(reader != nullptr, "invalid scalar predicate type");
             cached_result_ = std::make_shared<TargetBitmap>(
                 execute_sub_batch(reader, val1, val2));
+            AssertInfo(null_reader_ != nullptr,
+                       "selected predicate reader has no null reader");
             cached_valid_result_ = std::make_shared<TargetBitmap>(
-                GetCachedIndexValidBitmap().clone());
+                null_reader_->IsNotNull());
+            AlignGrowingPredicate(*cached_result_,
+                                  *cached_valid_result_,
+                                  tail ? &tail : nullptr);
             AssertInfo(
                 cached_result_->size() == static_cast<size_t>(active_count_),
                 "index range result size {} does not match row count {}",
                 cached_result_->size(),
                 active_count_);
+            AssertInfo(
+                cached_valid_result_->size() ==
+                    static_cast<size_t>(active_count_),
+                "index range validity size {} does not match row count {}",
+                cached_valid_result_->size(),
+                active_count_);
         }
         return GatherCachedResultByOffsets(
             *cached_result_, *cached_valid_result_, *input);
     }
-    auto res = ProcessIndexChunks<T>(execute_sub_batch, val1, val2);
+    auto res =
+        ProcessIndexChunksWithTail<T>(execute_sub_batch, tail, val1, val2);
     AssertInfo(res->size() == real_batch_size,
                "internal error: expr processed rows {} not equal "
                "expect batch size {}",
@@ -1246,6 +1338,7 @@ PhyBinaryRangeFilterExpr::PrefetchRawData() {
             PrefetchRawData<double>();
             break;
         case DataType::VARCHAR:
+        case DataType::STRING:
             PrefetchRawData<std::string_view>();
             break;
         default:

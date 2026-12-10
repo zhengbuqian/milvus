@@ -34,7 +34,7 @@ link_directories(${PLANPARSER_LIB_DIR})
 add_definitions(-DMILVUS_TEST_SEGCORE_YAML_PATH="${CMAKE_CURRENT_SOURCE_DIR}/test_utils/test_segcore.yaml")
 
 # Collect test files from source directories using glob pattern
-file(GLOB_RECURSE SOURCE_TEST_FILES
+file(GLOB_RECURSE SOURCE_TEST_FILES CONFIGURE_DEPENDS
     "${CMAKE_HOME_DIRECTORY}/src/**/*Test.cpp"
     "${CMAKE_HOME_DIRECTORY}/src/**/*_test.cpp"
 )

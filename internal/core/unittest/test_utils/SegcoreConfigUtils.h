@@ -61,7 +61,15 @@ class ScopedSegcoreConfigRestore {
               RefineTypeToConfigStringForTest(config.get_refine_quant_type())),
           refine_with_quant_flag_(config.get_refine_with_quant_flag()),
           growing_index_build_thread_rate_(
-              config.get_growing_index_build_thread_rate()) {
+              config.get_growing_index_build_thread_rate()),
+          enable_growing_scalar_index_(
+              config.get_enable_growing_scalar_index()),
+          growing_scalar_index_build_threshold_(
+              config.get_growing_scalar_index_build_threshold()),
+          growing_scalar_index_cardinality_limit_(
+              config.get_growing_scalar_index_cardinality_limit()),
+          growing_scalar_index_publish_window_rows_(
+              config.get_growing_scalar_index_publish_window_rows()) {
     }
 
     ~ScopedSegcoreConfigRestore() {
@@ -82,6 +90,13 @@ class ScopedSegcoreConfigRestore {
         config_.set_refine_with_quant_flag(refine_with_quant_flag_);
         config_.set_growing_index_build_thread_rate(
             growing_index_build_thread_rate_);
+        config_.set_enable_growing_scalar_index(enable_growing_scalar_index_);
+        config_.set_growing_scalar_index_build_threshold(
+            growing_scalar_index_build_threshold_);
+        config_.set_growing_scalar_index_cardinality_limit(
+            growing_scalar_index_cardinality_limit_);
+        config_.set_growing_scalar_index_publish_window_rows(
+            growing_scalar_index_publish_window_rows_);
     }
 
     ScopedSegcoreConfigRestore(const ScopedSegcoreConfigRestore&) = delete;
@@ -105,6 +120,10 @@ class ScopedSegcoreConfigRestore {
     std::string refine_quant_type_;
     bool refine_with_quant_flag_;
     float growing_index_build_thread_rate_;
+    bool enable_growing_scalar_index_;
+    int64_t growing_scalar_index_build_threshold_;
+    int64_t growing_scalar_index_cardinality_limit_;
+    int64_t growing_scalar_index_publish_window_rows_;
 };
 
 struct InterimIndexConfigForTest {

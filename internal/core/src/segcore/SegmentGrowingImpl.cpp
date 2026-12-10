@@ -1274,6 +1274,121 @@ SegmentGrowingImpl::FeedGrowingIndexRange(const FieldMeta& field_meta,
         }
     };
 
+    auto feed_scalar = [&]<typename StorageT>() {
+        const auto* column = dynamic_cast<const ConcurrentVector<StorageT>*>(
+            insert_record_.get_data_base(field_id));
+        AssertInfo(column != nullptr,
+                   "growing scalar field {} has no typed raw column",
+                   field_id.get());
+        AssertInfo(column->elements_per_row() == 1,
+                   "growing scalar field {} is not one value per row",
+                   field_id.get());
+        const auto chunk_rows = column->get_size_per_chunk();
+        AssertInfo(chunk_rows > 0,
+                   "growing scalar field {} has no chunk size",
+                   field_id.get());
+        const bool mapping = column->is_mapping_storage();
+        // One pin for the whole range. Non-mapping scalar chunks are dense
+        // in logical row order, so each chunk slice is fed in place.
+        auto snap = column->acquire_chunks();
+        FixedVector<bool> valid;
+        std::unique_ptr<StorageT[]> copied;
+        for (int64_t offset = row_begin; offset < row_end;) {
+            const auto chunk_id = offset / chunk_rows;
+            const auto within = offset % chunk_rows;
+            const auto count =
+                std::min<int64_t>(row_end - offset, chunk_rows - within);
+            const auto rows = static_cast<size_t>(count);
+            bool saw_invalid = false;
+            if (field_meta.is_nullable()) {
+                valid.resize(rows);
+                auto field_valid = insert_record_.get_valid_data(field_id);
+                AssertInfo(
+                    field_valid != nullptr,
+                    "nullable growing field {} has no validity storage",
+                    field_id.get());
+                field_valid->bulk_is_valid_range(offset, count, valid.data());
+                for (size_t i = 0; i < rows; ++i) {
+                    if (!valid[i]) {
+                        saw_invalid = true;
+                        break;
+                    }
+                }
+            } else if (mapping) {
+                valid.assign(rows, true);
+            }
+
+            const StorageT* values_ptr = nullptr;
+            if (!mapping) {
+                values_ptr = static_cast<const StorageT*>(
+                                 column->get_chunk_data(snap, chunk_id)) +
+                             within;
+            } else {
+                if (copied == nullptr) {
+                    copied.reset(new StorageT[static_cast<size_t>(chunk_rows)]());
+                }
+                if (valid.size() < rows) {
+                    valid.assign(rows, true);
+                }
+                for (int64_t i = 0; i < count; ++i) {
+                    const auto slot = static_cast<size_t>(i);
+                    if (!valid.empty() && !valid[slot]) {
+                        saw_invalid = true;
+                        continue;
+                    }
+                    const auto physical = column->get_physical_offset(offset + i);
+                    if (physical < 0) {
+                        valid[slot] = false;
+                        saw_invalid = true;
+                        continue;
+                    }
+                    const auto* element =
+                        column->get_physical_element(snap, physical);
+                    AssertInfo(element != nullptr,
+                               "growing scalar field {} row {} has no value",
+                               field_id.get(),
+                               offset + i);
+                    copied[slot] = *element;
+                }
+                values_ptr = copied.get();
+            }
+            index::ScalarBatch<StorageT> batch{
+                rows, values_ptr, saw_invalid ? valid.data() : nullptr};
+            if (staged != nullptr) {
+                GrowingIndexSet::AppendTo(*staged, field_id, offset, batch);
+            } else {
+                growing_indexes_.Append(field_id, offset, batch);
+            }
+            offset += count;
+        }
+    };
+    switch (data_type) {
+        case DataType::BOOL:
+            feed_scalar.template operator()<bool>();
+            return;
+        case DataType::INT8:
+            feed_scalar.template operator()<int8_t>();
+            return;
+        case DataType::INT16:
+            feed_scalar.template operator()<int16_t>();
+            return;
+        case DataType::INT32:
+            feed_scalar.template operator()<int32_t>();
+            return;
+        case DataType::INT64:
+        case DataType::TIMESTAMPTZ:
+            feed_scalar.template operator()<int64_t>();
+            return;
+        case DataType::FLOAT:
+            feed_scalar.template operator()<float>();
+            return;
+        case DataType::DOUBLE:
+            feed_scalar.template operator()<double>();
+            return;
+        default:
+            break;
+    }
+
     if (field_meta.uses_element_text_domain()) {
         const auto feed = [&](const auto* column) {
             StructTextValues documents;
@@ -1318,8 +1433,60 @@ SegmentGrowingImpl::FeedGrowingIndexRange(const FieldMeta& field_meta,
                "growing field {} must use string storage",
                field_id.get());
 
-    for (auto offset = row_begin; offset < row_end; offset += batch_rows) {
-        const auto count = std::min<int64_t>(batch_rows, row_end - offset);
+    if (data_type == DataType::TEXT) {
+        for (auto offset = row_begin; offset < row_end; offset += batch_rows) {
+            const auto count = std::min<int64_t>(batch_rows, row_end - offset);
+            FixedVector<bool> valid(static_cast<size_t>(count), true);
+            const bool* valid_data = nullptr;
+            if (field_meta.is_nullable()) {
+                auto field_valid = insert_record_.get_valid_data(field_id);
+                AssertInfo(field_valid != nullptr,
+                           "nullable growing field {} has no validity storage",
+                           field_id.get());
+                field_valid->bulk_is_valid_range(offset, count, valid.data());
+                valid_data = valid.data();
+            }
+
+            std::vector<int64_t> offsets(static_cast<size_t>(count));
+            for (int64_t i = 0; i < count; ++i) {
+                offsets[static_cast<size_t>(i)] =
+                    valid_data == nullptr || valid_data[i] ? offset + i
+                                                           : INVALID_SEG_OFFSET;
+            }
+            std::vector<std::string> owned(static_cast<size_t>(count));
+            bulk_subscript_text_impl(field_id,
+                                     values,
+                                     offsets.data(),
+                                     count,
+                                     [&](size_t i, std::string value) {
+                                         owned[i] = std::move(value);
+                                     });
+            std::vector<std::string_view> views(owned.size());
+            for (size_t i = 0; i < owned.size(); ++i) {
+                views[i] = owned[i];
+            }
+            append(offset,
+                   index::TextBatch{
+                       static_cast<size_t>(count), views.data(), valid_data});
+        }
+        return;
+    }
+
+    AssertInfo(!values->is_mapping_storage(),
+               "growing string field {} cannot use compact mapping",
+               field_id.get());
+    const auto chunk_rows = values->get_size_per_chunk();
+    AssertInfo(chunk_rows > 0,
+               "growing string field {} has no chunk size",
+               field_id.get());
+    auto snap = values->acquire_chunks();
+    const bool mmap_strings = values->is_mmap();
+    std::vector<std::string_view> owned_views;
+    for (int64_t offset = row_begin; offset < row_end;) {
+        const auto chunk_id = offset / chunk_rows;
+        const auto within = offset % chunk_rows;
+        const auto count =
+            std::min<int64_t>(row_end - offset, chunk_rows - within);
         FixedVector<bool> valid(static_cast<size_t>(count), true);
         const bool* valid_data = nullptr;
         if (field_meta.is_nullable()) {
@@ -1330,37 +1497,28 @@ SegmentGrowingImpl::FeedGrowingIndexRange(const FieldMeta& field_meta,
             field_valid->bulk_is_valid_range(offset, count, valid.data());
             valid_data = valid.data();
         }
-
-        std::vector<std::string> owned;
-        std::vector<std::string_view> views(static_cast<size_t>(count));
-        if (data_type == DataType::TEXT) {
-            std::vector<int64_t> offsets(static_cast<size_t>(count));
-            for (int64_t i = 0; i < count; ++i) {
-                offsets[static_cast<size_t>(i)] =
-                    valid_data == nullptr || valid_data[i] ? offset + i
-                                                           : INVALID_SEG_OFFSET;
-            }
-            owned.resize(static_cast<size_t>(count));
-            bulk_subscript_text_impl(field_id,
-                                     values,
-                                     offsets.data(),
-                                     count,
-                                     [&](size_t i, std::string value) {
-                                         owned[i] = std::move(value);
-                                     });
-            for (size_t i = 0; i < owned.size(); ++i) {
-                views[i] = owned[i];
-            }
+        const std::string_view* view_ptr = nullptr;
+        if (mmap_strings) {
+            view_ptr = static_cast<const std::string_view*>(
+                           values->get_chunk_data(snap, chunk_id)) +
+                       within;
         } else {
+            const auto* strings = static_cast<const std::string*>(
+                values->get_chunk_data(snap, chunk_id));
+            owned_views.resize(static_cast<size_t>(count));
             for (int64_t i = 0; i < count; ++i) {
-                views[static_cast<size_t>(i)] =
-                    values->view_element(offset + i);
+                if (valid_data == nullptr || valid_data[i]) {
+                    owned_views[static_cast<size_t>(i)] = strings[within + i];
+                } else {
+                    owned_views[static_cast<size_t>(i)] = {};
+                }
             }
+            view_ptr = owned_views.data();
         }
-
         append(offset,
                index::TextBatch{
-                   static_cast<size_t>(count), views.data(), valid_data});
+                   static_cast<size_t>(count), view_ptr, valid_data});
+        offset += count;
     }
 }
 
@@ -1506,6 +1664,7 @@ SegmentGrowingImpl::EstimateSegmentResourceUsage(const Schema& schema) const {
                     field_bytes = num_rows * sizeof(double);
                     break;
                 case DataType::VARCHAR:
+                case DataType::STRING:
                 case DataType::TEXT:
                 case DataType::GEOMETRY: {
                     auto avg_size = get_variable_field_avg_size(field_id);
@@ -1526,12 +1685,14 @@ SegmentGrowingImpl::EstimateSegmentResourceUsage(const Schema& schema) const {
                     break;
             }
 
-            // Scalar fields: memory or disk based on mmap setting
+            // Scalar fields: memory or disk based on mmap setting.
+            // A growing scalar index is an extra in-memory copy of the column.
             if (growing_mmap_enabled) {
                 disk_bytes += field_bytes;
             } else {
                 memory_bytes += field_bytes;
             }
+            memory_bytes += growing_indexes_.MemoryUsage(field_id);
         }
     }
 
@@ -3784,7 +3945,12 @@ SegmentGrowingImpl::CreateTextIndex(FieldId field_id,
     }
 
     auto appender = growing_indexes_.StageAppender(
-        field_meta, index_meta_, segcore_config_, id_);
+        field_meta,
+        index_meta_,
+        segcore_config_,
+        id_,
+        nullptr,
+        schema->get_primary_field_id());
     AssertInfo(appender.has_value() && appender->caps.text_match,
                "field {} is not configured for growing text match",
                field_id.get());
@@ -3958,7 +4124,8 @@ SegmentGrowingImpl::Reopen(SchemaPtr sch) {
                 index_meta_,
                 segcore_config_,
                 id_,
-                insert_record_.get_data_base(field_id));
+                insert_record_.get_data_base(field_id),
+                sch->get_primary_field_id());
             if (!appender.has_value()) {
                 continue;
             }

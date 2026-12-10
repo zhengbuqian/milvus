@@ -331,6 +331,58 @@ class SegcoreConfig {
         return enable_gis_split_fusion_;
     }
 
+    void
+    set_enable_growing_scalar_index(bool enabled) {
+        enable_growing_scalar_index_ = enabled;
+    }
+
+    bool
+    get_enable_growing_scalar_index() const {
+        return enable_growing_scalar_index_;
+    }
+
+    void
+    set_growing_scalar_index_build_threshold(int64_t rows) {
+        if (rows <= 0) {
+            ThrowInfo(ConfigInvalid,
+                      "growing scalar build_threshold must be positive");
+        }
+        growing_scalar_index_build_threshold_ = rows;
+    }
+
+    int64_t
+    get_growing_scalar_index_build_threshold() const {
+        return growing_scalar_index_build_threshold_;
+    }
+
+    void
+    set_growing_scalar_index_cardinality_limit(int64_t limit) {
+        if (limit <= 0) {
+            ThrowInfo(ConfigInvalid,
+                      "growing scalar cardinality_limit must be positive");
+        }
+        growing_scalar_index_cardinality_limit_ = limit;
+    }
+
+    int64_t
+    get_growing_scalar_index_cardinality_limit() const {
+        return growing_scalar_index_cardinality_limit_;
+    }
+
+    void
+    set_growing_scalar_index_publish_window_rows(int64_t rows) {
+        if (rows <= 0) {
+            ThrowInfo(ConfigInvalid,
+                      "growing scalar publish_window_rows must be positive");
+        }
+        growing_scalar_index_publish_window_rows_ = rows;
+    }
+
+    int64_t
+    get_growing_scalar_index_publish_window_rows() const {
+        return growing_scalar_index_publish_window_rows_;
+    }
+
  private:
     inline static const std::unordered_set<std::string>
         valid_dense_vector_index_type = {
@@ -372,6 +424,10 @@ class SegcoreConfig {
     inline static bool reject_remote_vector_output_ = false;
     inline static float interim_index_mem_expansion_rate_ = 1.15f;
     inline static int64_t max_group_by_groups_ = kDefaultMaxGroupByGroups;
+    inline static bool enable_growing_scalar_index_ = false;
+    inline static int64_t growing_scalar_index_build_threshold_ = 8192;
+    inline static int64_t growing_scalar_index_cardinality_limit_ = 500;
+    inline static int64_t growing_scalar_index_publish_window_rows_ = 4096;
 };
 
 }  // namespace milvus::segcore
