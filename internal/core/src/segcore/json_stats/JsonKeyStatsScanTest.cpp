@@ -416,8 +416,8 @@ TEST(JsonKeyStatsScanTest, StringWindowsBorrowViewsAndUseResultOwnedPins) {
     EXPECT_LE(fixture.trace->largest_batch, DEFAULT_EXEC_EVAL_EXPR_BATCH_SIZE);
     EXPECT_EQ(fixture.trace->legacy_string_views, 0);
     EXPECT_EQ(fixture.trace->pin_policy, ScanPinPolicy::ResultOwned);
-    EXPECT_EQ(fixture.trace->pinned_chunks,
-              (std::vector<int64_t>{0, 0, 0, 0, 1}));
+    // The windows inside Cell 0 share one pin.
+    EXPECT_EQ(fixture.trace->pinned_chunks, (std::vector<int64_t>{0, 1}));
     for (int64_t i = 0; i < rows; ++i) {
         EXPECT_EQ(valid[i], ValidRow(i));
         EXPECT_EQ(result[i], ValidRow(i) && i % 3 == 0);
@@ -499,8 +499,10 @@ TEST(JsonKeyStatsScanTest, SkipUsesPhysicalCellOnceAndPreservesIncomingBits) {
                   rows);
         EXPECT_EQ(skip_calls, (std::vector<int>{0, 1}));
         EXPECT_EQ(evaluated_rows, 5);
+        // A nullable skipped Cell is pinned once for its validity, shared by
+        // both windows that cover it.
         EXPECT_EQ(fixture.trace->pinned_chunks,
-                  nullable ? (std::vector<int64_t>{0, 0, 1})
+                  nullable ? (std::vector<int64_t>{0, 1})
                            : (std::vector<int64_t>{1}));
         for (int64_t i = 0; i < rows; ++i) {
             const bool is_valid = !nullable || ValidRow(i);

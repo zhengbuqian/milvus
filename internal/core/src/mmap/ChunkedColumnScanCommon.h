@@ -547,8 +547,8 @@ class ScanCursor {
 };
 
 enum class ScanPinPolicy {
-    // The returned batch owns the physical Cell pin. Destroying or replacing
-    // the batch releases that pin independently of cursor movement.
+    // Each returned batch holds the Cell pin and outlives cursor movement. The
+    // cursor may share the pin only while its position is inside that Cell.
     ResultOwned,
     // The cursor owns the physical Cell pin. A returned batch is borrowed and
     // must be consumed before the next Next()/Seek() call.

@@ -269,26 +269,27 @@ class RawScanCursor final : public ColumnInterface::ScanCursor {
         current_chunk_offset_ = location.cell_offset;
     }
 
+    // Every policy reuses the current Cell's pin while the cursor stays in
+    // that Cell. ResultOwned batches additionally share it (BatchPin), and
+    // Advance() drops the cursor's reference once the position leaves the
+    // Cell, so under ResultOwned a Cell stays pinned only while a returned
+    // batch references it or the cursor still has unread rows in it.
     std::shared_ptr<PinnedScanInput>
     PinChunk(int64_t chunk_id) {
-        if (pin_policy_ != ColumnInterface::ScanPinPolicy::ResultOwned) {
-            if (cursor_input_ != nullptr) {
-                if (cursor_chunk_id_ == chunk_id) {
-                    return cursor_input_;
-                }
-                // Release ordinary per-Cell pins before acquiring the next.
-                // AllCells keeps its complete pin set until destruction.
-                ReleaseCursorInput();
+        if (cursor_input_ != nullptr) {
+            if (cursor_chunk_id_ == chunk_id) {
+                return cursor_input_;
             }
-            cursor_input_ = std::make_shared<PinnedScanInput>(
-                chunk_id,
-                all_cell_pins_.empty() ? column_->GetChunk(op_ctx_, chunk_id)
-                                       : all_cell_pins_[chunk_id]);
-            cursor_chunk_id_ = chunk_id;
-            return cursor_input_;
+            // Release ordinary per-Cell pins before acquiring the next.
+            // AllCells keeps its complete pin set until destruction.
+            ReleaseCursorInput();
         }
-        return std::make_shared<PinnedScanInput>(
-            chunk_id, column_->GetChunk(op_ctx_, chunk_id));
+        cursor_input_ = std::make_shared<PinnedScanInput>(
+            chunk_id,
+            all_cell_pins_.empty() ? column_->GetChunk(op_ctx_, chunk_id)
+                                   : all_cell_pins_[chunk_id]);
+        cursor_chunk_id_ = chunk_id;
+        return cursor_input_;
     }
 
     std::shared_ptr<PinnedScanInput>
@@ -473,16 +474,22 @@ class RawScanCursor final : public ColumnInterface::ScanCursor {
         if (scan_pos_ == planner_->NumRows()) {
             current_chunk_id_ = planner_->NumCells();
             current_chunk_offset_ = 0;
-            return;
-        }
-
-        if (current_chunk_offset_ == planner_->CellRows(current_chunk_id_)) {
+        } else if (current_chunk_offset_ ==
+                   planner_->CellRows(current_chunk_id_)) {
             ++current_chunk_id_;
             current_chunk_offset_ = 0;
             while (current_chunk_id_ < planner_->NumCells() &&
                    planner_->CellRows(current_chunk_id_) == 0) {
                 ++current_chunk_id_;
             }
+        }
+        // A ResultOwned batch holds its own reference to the pin, so the
+        // cursor's reference is not needed once the position leaves the
+        // Cell. CursorOwned batches borrow the cursor's pin, which must
+        // survive until the next Next()/Seek().
+        if (pin_policy_ == ColumnInterface::ScanPinPolicy::ResultOwned &&
+            cursor_chunk_id_ != current_chunk_id_) {
+            ReleaseCursorInput();
         }
     }
 

@@ -1255,15 +1255,149 @@ TYPED_TEST(ColumnInterfaceTest, FixedWidthDataScanPinIsOwnedByResultByDefault) {
         1, ColumnInterface::ScanReadMode::DataAndValidity, &batch));
     EXPECT_EQ(batch.row_id_start, 3);
     EXPECT_EQ(batch.size, 1);
+    EXPECT_NE(batch.owner, nullptr);
 
     ASSERT_TRUE(cursor->Next(
         1, ColumnInterface::ScanReadMode::DataAndValidity, &batch));
     EXPECT_EQ(batch.row_id_start, 4);
     EXPECT_EQ(batch.size, 1);
-    EXPECT_EQ(fx.pin_requests->size(), 3u);
-    EXPECT_EQ((*fx.pin_requests)[0], (std::vector<int64_t>{0}));
-    EXPECT_EQ((*fx.pin_requests)[1], (std::vector<int64_t>{0}));
-    EXPECT_EQ((*fx.pin_requests)[2], (std::vector<int64_t>{0}));
+    EXPECT_NE(batch.owner, nullptr);
+    // Batches from one Cell share the pin taken by the first of them.
+    EXPECT_EQ(*fx.pin_requests, (std::vector<std::vector<int64_t>>{{0}}));
+}
+
+TYPED_TEST(ColumnInterfaceTest, ResultOwnedScanBatchOutlivesCursorLeavingCell) {
+    for (const auto mode :
+         {ScanReadMode::DataAndValidity, ScanReadMode::ValidityOnly}) {
+        ColumnSpec spec{{3, 2}, {{true, false, true}, {true, true}}, true};
+        spec.data_type = DataType::INT32;
+        spec.dense_nullable_payload = true;
+        auto fx = TypeParam::Create(spec);
+        const auto evict = [&] {
+            if (fx.group) {
+                fx.group->ManualEvictCache();
+            } else {
+                fx.column->ManualEvictCache();
+            }
+        };
+        const int64_t first_cell[]{0};
+        const int64_t second_cell[]{3};
+        auto cursor = fx.column->Scan(
+            nullptr, ScanOptions::ForData(0, TargetType::Int32));
+        ASSERT_NE(cursor, nullptr);
+
+        ScanBatch head;
+        ASSERT_TRUE(cursor->Next(2, mode, &head));
+        EXPECT_EQ(head.size, 2);
+        ScanBatch tail;
+        ASSERT_TRUE(cursor->Next(4, mode, &tail));
+        EXPECT_EQ(tail.row_id_start, 2);
+        EXPECT_EQ(tail.size, 1);
+        ScanBatch next;
+        ASSERT_TRUE(cursor->Next(4, mode, &next));
+        EXPECT_EQ(next.row_id_start, 3);
+        EXPECT_EQ(next.size, 2);
+        EXPECT_EQ(cursor->Position(), 5);
+        // Both batches from the first Cell share one pin.
+        EXPECT_EQ(*fx.pin_requests,
+                  (std::vector<std::vector<int64_t>>{{0}, {1}}));
+
+        // The cursor has moved past the first Cell, but its batches still
+        // keep it resident and readable.
+        evict();
+        ASSERT_TRUE(fx.column->CellsLoaded(first_cell, 1));
+        ASSERT_TRUE(fx.column->CellsLoaded(second_cell, 1));
+        EXPECT_TRUE(IsScanRowValid(head, 0));
+        EXPECT_FALSE(IsScanRowValid(head, 1));
+        EXPECT_TRUE(IsScanRowValid(tail, 0));
+        if (mode == ScanReadMode::DataAndValidity) {
+            EXPECT_EQ(head.values.template data_as<int32_t>()[0], 0);
+            EXPECT_EQ(tail.values.template data_as<int32_t>()[0], 2);
+            EXPECT_EQ(next.values.template data_as<int32_t>()[1], 4);
+        } else {
+            EXPECT_TRUE(tail.values.empty());
+        }
+
+        // The cursor holds neither Cell once its position has left both,
+        // although it is alive and Next() has not returned false yet.
+        head = {};
+        evict();
+        EXPECT_TRUE(fx.column->CellsLoaded(first_cell, 1));
+        tail = {};
+        evict();
+        EXPECT_FALSE(fx.column->CellsLoaded(first_cell, 1));
+        EXPECT_TRUE(fx.column->CellsLoaded(second_cell, 1));
+        next = {};
+        evict();
+        EXPECT_FALSE(fx.column->CellsLoaded(second_cell, 1));
+    }
+}
+
+TYPED_TEST(ColumnInterfaceTest, ResultOwnedScanKeepsCellPinnedWhileRowsUnread) {
+    ColumnSpec spec{{3, 2}, {}, /*nullable=*/false};
+    spec.data_type = DataType::INT32;
+    auto fx = TypeParam::Create(spec);
+    const auto evict = [&] {
+        if (fx.group) {
+            fx.group->ManualEvictCache();
+        } else {
+            fx.column->ManualEvictCache();
+        }
+    };
+    const int64_t first_cell[]{0};
+    auto cursor =
+        fx.column->Scan(nullptr, ScanOptions::ForData(0, TargetType::Int32));
+    ASSERT_NE(cursor, nullptr);
+
+    ScanBatch batch;
+    ASSERT_TRUE(cursor->Next(2, ScanReadMode::DataAndValidity, &batch));
+    batch = {};
+    // Row 2 is unread, so the cursor keeps the Cell for its next batch.
+    evict();
+    EXPECT_TRUE(fx.column->CellsLoaded(first_cell, 1));
+    cursor.reset();
+    evict();
+    EXPECT_FALSE(fx.column->CellsLoaded(first_cell, 1));
+    EXPECT_EQ(*fx.pin_requests, (std::vector<std::vector<int64_t>>{{0}}));
+}
+
+TYPED_TEST(ColumnInterfaceTest,
+           ResultOwnedScanReleasesCellOnSeekAndDestruction) {
+    ColumnSpec spec{{4, 2}, {}, /*nullable=*/false};
+    spec.data_type = DataType::INT32;
+    auto fx = TypeParam::Create(spec);
+    const auto evict = [&] {
+        if (fx.group) {
+            fx.group->ManualEvictCache();
+        } else {
+            fx.column->ManualEvictCache();
+        }
+    };
+    const int64_t first_cell[]{0};
+    const int64_t second_cell[]{4};
+    auto cursor =
+        fx.column->Scan(nullptr, ScanOptions::ForData(0, TargetType::Int32));
+    ASSERT_NE(cursor, nullptr);
+
+    ScanBatch batch;
+    ASSERT_TRUE(cursor->Next(1, ScanReadMode::DataAndValidity, &batch));
+    batch = {};
+    cursor->Seek(4);
+    evict();
+    EXPECT_FALSE(fx.column->CellsLoaded(first_cell, 1));
+
+    // Destroying the cursor in the middle of a Cell drops only the cursor's
+    // reference; the batch still holds the pin.
+    ASSERT_TRUE(cursor->Next(1, ScanReadMode::DataAndValidity, &batch));
+    EXPECT_EQ(batch.row_id_start, 4);
+    cursor.reset();
+    evict();
+    ASSERT_TRUE(fx.column->CellsLoaded(second_cell, 1));
+    EXPECT_EQ(batch.values.template data_as<int32_t>()[0], 4);
+    batch = {};
+    evict();
+    EXPECT_FALSE(fx.column->CellsLoaded(second_cell, 1));
+    EXPECT_EQ(*fx.pin_requests, (std::vector<std::vector<int64_t>>{{0}, {1}}));
 }
 
 TYPED_TEST(ColumnInterfaceTest,
@@ -3333,7 +3467,8 @@ TEST(ColumnInterfaceTest, MaterializedViewDataScanUsesWindowBounds) {
     EXPECT_EQ(batch_starts, (std::vector<int64_t>{0, 2, 4}));
     EXPECT_EQ(batch_sizes, (std::vector<int64_t>{2, 2, 1}));
     EXPECT_EQ(scanned, values);
-    EXPECT_EQ(pin_requests->size(), 3u);
+    // The three batches come from one Cell and share its pin.
+    EXPECT_EQ(pin_requests->size(), 1u);
     cursor.reset();
     const int64_t last_offset[]{4};
     column->ManualEvictCache();

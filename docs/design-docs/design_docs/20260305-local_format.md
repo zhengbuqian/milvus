@@ -333,8 +333,10 @@ source pins is not an owned-data conversion and does not extend that contract.
 Each caller selects its pin policy at `Scan` creation. There is no global
 override:
 
-- `ResultOwned` (default) transfers the Cell pin to each returned batch. The
-  pin is released with the batch owner; the cursor holds no pin.
+- `ResultOwned` (default) gives each returned batch its own reference to the
+  Cell pin. A Raw cursor also keeps the pin of the Cell its position is in, so
+  consecutive batches from that Cell share one pin, and drops it when the
+  position leaves the Cell. A Vortex cursor holds no pin under this policy.
 - `CursorOwned` keeps the current physical Cell or planned Cell-set pin in the
   cursor, reuses an identical pin plan, and releases it before pinning a
   different plan.

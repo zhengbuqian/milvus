@@ -663,7 +663,9 @@ TYPED_TEST(SegmentChunkReaderScalarTest,
         EXPECT_EQ(stats->scanned_rows, 13);
         EXPECT_LE(stats->largest_scan, 4);
         EXPECT_EQ(stats->legacy_spans, 0);
-        EXPECT_EQ(stats->pins, 10);
+        // The Scan pins Cells 0 and 3 once each (the three windows in Cell 3
+        // share its pin); the Take pins six times.
+        EXPECT_EQ(stats->pins, 8);
         EXPECT_EQ(snapshot.column_reads, 1);
     }
 }
@@ -723,7 +725,8 @@ TEST_P(SegmentChunkReaderStringTest, SmallWindowsDoNotRebuildWholeChunkViews) {
     EXPECT_EQ(stats_->scanned_rows, expected_.size());
     EXPECT_LE(stats_->largest_scan, 17);
     EXPECT_EQ(stats_->scans, 1);
-    EXPECT_EQ(stats_->pins, 486);
+    // One pin per Cell: windows inside a Cell share the cursor's pin.
+    EXPECT_EQ(stats_->pins, 3);
 }
 
 TEST_P(SegmentChunkReaderStringTest, StringAccessorsUseBoundSnapshot) {
@@ -896,16 +899,25 @@ TEST_P(SegmentChunkReaderStringTest, RandomGetterKeepsBorrowedDataPinned) {
 }
 
 TEST_P(SegmentChunkReaderStringTest,
-       ColumnScanReusesCursorButReleasesBatchPinsAcrossWindows) {
+       ColumnScanReusesCursorAndHoldsOnlyItsCurrentCellAcrossWindows) {
     auto expression = MakeExpression(2);
     for (int64_t row = 0; row < 8192; row += 2) {
         expression->MoveCursor();
     }
     Evaluate(*expression, 8192);
     auto result = Evaluate(*expression, 8194);
+    // Row 8196 of Cell 1 is unread, so the cursor keeps that Cell for the
+    // next window.
+    column_->ManualEvictCache();
+    EXPECT_FALSE(lifetimes_[1].expired());
+    EXPECT_EQ(result->RawAsValues<std::string>()[1], *expected_[8195]);
+    Evaluate(*expression, 8196);
+    // This window ends in Cell 2. The cursor no longer holds Cell 1, and no
+    // batch references it.
+    Evaluate(*expression, 8198);
     column_->ManualEvictCache();
     EXPECT_TRUE(lifetimes_[1].expired());
-    EXPECT_EQ(result->RawAsValues<std::string>()[1], *expected_[8195]);
+    EXPECT_FALSE(lifetimes_[2].expired());
     EXPECT_EQ(stats_->pins, 2);
     EXPECT_EQ(stats_->scans, 1);
 }
