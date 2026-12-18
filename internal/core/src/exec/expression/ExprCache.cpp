@@ -317,7 +317,15 @@ ExprResCacheManager::Put(const Key& key, const Value& value) {
     if (!value.result || !value.valid_result) {
         return;
     }
+    Value copy = value;
+    PutDeferred(key, copy, {});
+}
 
+void
+ExprResCacheManager::PutDeferred(
+    const Key& key,
+    Value& value,
+    const std::function<void(Value&)>& materialize) {
     std::shared_lock state_lock(state_mutex_);
     if (!IsEnabled()) {
         return;
@@ -337,6 +345,12 @@ ExprResCacheManager::Put(const Key& key, const Value& value) {
             !frequency_tracker_.RecordAndCheck(
                 XXH64(key.signature.data(), key.signature.size(), 0),
                 config_.admission_threshold)) {
+            return;
+        }
+        if (materialize) {
+            materialize(value);
+        }
+        if (!value.result || !value.valid_result) {
             return;
         }
         entry_pool_->Put(key.segment_id,
@@ -382,6 +396,12 @@ ExprResCacheManager::Put(const Key& key, const Value& value) {
             return;
         }
 
+        if (materialize) {
+            materialize(value);
+        }
+        if (!value.result || !value.valid_result) {
+            return;
+        }
         std::unique_lock lock(disk_files_mutex_);
         if (disk_ineligible_segments_.find(key.segment_id) !=
             disk_ineligible_segments_.end()) {

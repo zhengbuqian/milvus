@@ -19,6 +19,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <atomic>
+#include <functional>
 #include <memory>
 #include <mutex>
 #include <shared_mutex>
@@ -179,6 +180,13 @@ class ExprResCacheManager {
     // Insert or update cache entry. The provided value.result must be non-null.
     void
     Put(const Key& key, const Value& value);
+
+    // Invoked after the latency and frequency gates. The callback must only
+    // materialize the buffers and must not re-enter the cache.
+    void
+    PutDeferred(const Key& key,
+                Value& value,
+                const std::function<void(Value&)>& materialize);
 
     void
     Clear();

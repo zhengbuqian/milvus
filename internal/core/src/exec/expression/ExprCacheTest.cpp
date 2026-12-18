@@ -54,6 +54,38 @@ MakeBits(size_t n, bool v = true) {
 
 // ---- Updated existing ExprResCacheManager tests (disk-backed) ----
 
+TEST(ExprResCacheManagerTest, DeferredMaskOnlyMaterializesAfterAdmission) {
+    auto& mgr = ExprResCacheManager::Instance();
+    ExprResCacheManager::SetEnabled(true);
+    mgr.Clear();
+    milvus::exec::CacheConfig cfg;
+    cfg.mode = milvus::exec::CacheMode::Memory;
+    cfg.mem_max_bytes = 1U << 20;
+    cfg.mem_min_eval_duration_us = 100;
+    cfg.admission_threshold = 2;
+    mgr.SetConfig(cfg);
+    ExprResCacheManager::Key key{9911, "shared:admission"};
+    ExprResCacheManager::Value value;
+    value.active_count = 65;
+    auto fill = [](auto& out) {
+        out.result = std::make_shared<milvus::TargetBitmap>(65, true);
+        out.valid_result = std::make_shared<milvus::TargetBitmap>(65, true);
+    };
+    value.eval_duration_us = 99;
+    mgr.PutDeferred(key, value, fill);
+    EXPECT_FALSE(value.result);
+    value.eval_duration_us = 101;
+    mgr.PutDeferred(key, value, fill);
+    EXPECT_FALSE(value.result);
+    mgr.PutDeferred(key, value, fill);
+    ASSERT_TRUE(value.result);
+    ExprResCacheManager::Value hit;
+    hit.active_count = 65;
+    EXPECT_TRUE(mgr.Get(key, hit));
+    mgr.Clear();
+    ExprResCacheManager::SetEnabled(false);
+}
+
 TEST(ExprResCacheManagerTest, PutGetBasic) {
     auto& mgr = ExprResCacheManager::Instance();
     ExprResCacheManager::SetEnabled(true);
