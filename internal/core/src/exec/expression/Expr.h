@@ -2672,6 +2672,21 @@ class SegmentExpr : public Expr {
             prepare_index();
             cached_is_nested_index_ = index_ptr->IsNestedIndex();
 
+            if (execute_all_at_once_ && !cached_is_nested_index_ &&
+                index_ptr->Count() == active_count_ &&
+                !ExprResCacheManager::IsEnabled() &&
+                field_type_ != DataType::JSON) {
+                if (auto validity = index_ptr->SharedValidity()) {
+                    auto result = func(index_ptr, values...);
+                    AssertInfo(result.size() == active_count_,
+                               "unexpected index result size");
+                    auto column = std::make_shared<ColumnVector>(
+                        std::move(result), std::move(*validity));
+                    current_index_chunk_pos_ += active_count_;
+                    return column;
+                }
+            }
+
             auto cached = ExprCacheHelper::GetOrCompute(
                 segment_,
                 this->ToString(),

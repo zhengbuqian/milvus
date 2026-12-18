@@ -119,6 +119,11 @@ class HybridScalarIndex : public ScalarIndex<T> {
         return internal_index_->IsNotNull();
     }
 
+    std::optional<BitmapValidity>
+    SharedValidity() const override {
+        return internal_index_->SharedValidity();
+    }
+
     const TargetBitmap
     Query(const DatasetPtr& dataset) override {
         return internal_index_->Query(dataset);
