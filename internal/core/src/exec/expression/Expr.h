@@ -2558,7 +2558,7 @@ class SegmentExpr : public Expr {
     VectorPtr
     ProcessIndexChunks(FUNC func, const ValTypes&... values) {
         return ProcessIndexChunksImpl<T>(
-            func, false, IndexValidityMode::Default, values...);
+            func, false, IndexValidityMode::Default, nullptr, values...);
     }
 
     // ProcessIndexChunks with func_returns_row_level flag
@@ -2569,7 +2569,8 @@ class SegmentExpr : public Expr {
     ProcessIndexChunksWithRowLevel(FUNC func,
                                    IndexValidityMode validity_mode,
                                    const ValTypes&... values) {
-        return ProcessIndexChunksImpl<T>(func, true, validity_mode, values...);
+        return ProcessIndexChunksImpl<T>(
+            func, true, validity_mode, nullptr, values...);
     }
 
     TargetBitmap
@@ -2619,10 +2620,14 @@ class SegmentExpr : public Expr {
 
     template <typename T, typename FUNC, typename... ValTypes>
     VectorPtr
-    ProcessIndexChunksImpl(FUNC func,
-                           bool func_returns_row_level,
-                           IndexValidityMode validity_mode,
-                           const ValTypes&... values) {
+    ProcessIndexChunksImpl(
+        FUNC func,
+        bool func_returns_row_level,
+        IndexValidityMode validity_mode,
+        const std::conditional_t<std::is_same_v<T, std::string_view>,
+                                 std::string,
+                                 T>* point,
+        const ValTypes&... values) {
         typedef std::
             conditional_t<std::is_same_v<T, std::string_view>, std::string, T>
                 IndexInnerType;
@@ -2677,6 +2682,16 @@ class SegmentExpr : public Expr {
                 !ExprResCacheManager::IsEnabled() &&
                 field_type_ != DataType::JSON) {
                 if (auto validity = index_ptr->SharedValidity()) {
+                    if (point) {
+                        if (auto posting = index_ptr->SharedPosting(*point)) {
+                            AssertInfo(posting->size() == active_count_,
+                                       "unexpected posting size");
+                            auto column = std::make_shared<ColumnVector>(
+                                std::move(posting), std::move(*validity));
+                            current_index_chunk_pos_ += active_count_;
+                            return column;
+                        }
+                    }
                     auto result = func(index_ptr, values...);
                     AssertInfo(result.size() == active_count_,
                                "unexpected index result size");

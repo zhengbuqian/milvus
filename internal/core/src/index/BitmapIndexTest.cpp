@@ -989,3 +989,15 @@ TEST(BitmapIndexSharingTest, DenseUnionAcrossBlocksAndTail) {
         EXPECT_EQ(bool(matches[i]), i % 4 != 0);
     }
 }
+
+TEST(BitmapIndexSharingTest, PostingSurvivesIndexRelease) {
+    const int64_t data[] = {1, 2, 1};
+    auto index = std::make_unique<milvus::index::BitmapIndex<int64_t>>();
+    index->Build(3, data, nullptr);
+    EXPECT_FALSE(index->SharedPosting(3));
+    auto posting = index->SharedPosting(1);
+    ASSERT_TRUE(posting);
+    EXPECT_EQ(posting, index->SharedPosting(1));
+    index.reset();
+    EXPECT_EQ(posting->count(), 2);
+}
