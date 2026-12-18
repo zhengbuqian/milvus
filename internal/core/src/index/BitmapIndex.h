@@ -448,7 +448,11 @@ class BitmapIndex : public ScalarIndex<T> {
 
  public:
     bool is_built_{false};
-    BitmapIndexBuildMode build_mode_;
+    void
+    FinalizeValidity();
+
+    bool single_posting_covers_valid_rows_{false};
+    BitmapIndexBuildMode build_mode_{BitmapIndexBuildMode::ROARING};
     std::map<T, roaring::Roaring> data_;
     std::map<T, TargetBitmap> bitsets_;
     bool is_mmap_{false};
