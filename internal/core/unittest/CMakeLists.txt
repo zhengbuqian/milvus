@@ -238,7 +238,8 @@ add_executable(index_tests init_gtest.cpp ${INDEX_TEST_FILES} ${INDEX_TEST_SUPPO
 # The serialization test constructs an IndexNode subclass in Milvus.
 set_source_files_properties(
         ${CMAKE_HOME_DIRECTORY}/src/index/vector/VectorDiskFamilyTest.cpp
-        PROPERTIES COMPILE_DEFINITIONS NOT_COMPILE_FOR_SWIG)
+        PROPERTIES COMPILE_DEFINITIONS NOT_COMPILE_FOR_SWIG
+                   SKIP_PRECOMPILE_HEADERS ON)
 if (CMAKE_SYSTEM_PROCESSOR STREQUAL "x86_64")
     set_property(SOURCE
             ${CMAKE_HOME_DIRECTORY}/src/index/vector/VectorDiskFamilyTest.cpp
@@ -350,3 +351,57 @@ target_link_options(test_json_uint64 PRIVATE "-L${PLANPARSER_LIB_DIR}")
 target_link_libraries(test_json_uint64 milvus-planparser-cpp)
 set_target_properties(test_json_uint64 PROPERTIES BUILD_RPATH "${PLANPARSER_LIB_DIR}" INSTALL_RPATH "${PLANPARSER_LIB_DIR}")
 install(TARGETS test_json_uint64 DESTINATION unittest)
+
+# ---- Unit Test Compile Acceleration (PCH + Harness Optimization Level) ----
+# Production engine code in libmilvus_core.so stays at full -O3. Unit test
+# harness TUs (which instantiate thousands of GTest assertions and DataGen
+# helpers) compile significantly faster at -O1 and with a shared PCH.
+set(MILVUS_UT_ACCEL_TARGETS
+    all_tests
+    index_tests
+    index_runtime_acceptance_test
+    json_stats_test
+    test_json_uint64)
+
+if (CMAKE_BUILD_TYPE STREQUAL "Release" AND NOT "${MILVUS_UNITTEST_OPT_LEVEL}" STREQUAL "")
+    foreach(_ut_target ${MILVUS_UT_ACCEL_TARGETS})
+        target_compile_options(${_ut_target} PRIVATE
+            $<$<COMPILE_LANGUAGE:CXX>:${MILVUS_UNITTEST_OPT_LEVEL}>)
+    endforeach()
+endif()
+
+if (MILVUS_USE_PCH)
+    set(MILVUS_TEST_PCH_HEADERS
+        $<$<COMPILE_LANGUAGE:CXX>:${CMAKE_HOME_DIRECTORY}/cmake/milvus_test_pch.hxx>
+    )
+    if (CMAKE_VERSION VERSION_GREATER_EQUAL "3.22")
+        add_library(milvus_test_pch OBJECT
+            ${CMAKE_HOME_DIRECTORY}/cmake/milvus_pch_stub.cpp)
+        target_link_libraries(milvus_test_pch PRIVATE
+            GTest::gtest GTest::gmock milvus_conan_deps)
+        if (CMAKE_BUILD_TYPE STREQUAL "Release" AND NOT "${MILVUS_UNITTEST_OPT_LEVEL}" STREQUAL "")
+            target_compile_options(milvus_test_pch PRIVATE
+                $<$<COMPILE_LANGUAGE:CXX>:${MILVUS_UNITTEST_OPT_LEVEL}>)
+        endif()
+        target_precompile_headers(milvus_test_pch PRIVATE ${MILVUS_TEST_PCH_HEADERS})
+        if (MILVUS_PCH_CXX_COMPILER_LAUNCHER)
+            set_property(TARGET milvus_test_pch PROPERTY
+                CXX_COMPILER_LAUNCHER "${MILVUS_PCH_CXX_COMPILER_LAUNCHER}")
+        endif()
+        foreach(_ut_target ${MILVUS_UT_ACCEL_TARGETS})
+            target_precompile_headers(${_ut_target} REUSE_FROM milvus_test_pch)
+            if (MILVUS_PCH_CXX_COMPILER_LAUNCHER)
+                set_property(TARGET ${_ut_target} PROPERTY
+                    CXX_COMPILER_LAUNCHER "${MILVUS_PCH_CXX_COMPILER_LAUNCHER}")
+            endif()
+        endforeach()
+    else()
+        foreach(_ut_target ${MILVUS_UT_ACCEL_TARGETS})
+            target_precompile_headers(${_ut_target} PRIVATE ${MILVUS_TEST_PCH_HEADERS})
+            if (MILVUS_PCH_CXX_COMPILER_LAUNCHER)
+                set_property(TARGET ${_ut_target} PROPERTY
+                    CXX_COMPILER_LAUNCHER "${MILVUS_PCH_CXX_COMPILER_LAUNCHER}")
+            endif()
+        endforeach()
+    endif()
+endif()

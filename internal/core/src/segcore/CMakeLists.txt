@@ -16,11 +16,3 @@ set_source_files_properties(retrieve_result_export_c.cpp search_result_export_c.
     PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
 add_library(milvus_segcore OBJECT ${SOURCE_FILES})
 target_link_libraries(milvus_segcore PUBLIC milvus_conan_deps)
-
-if(CMAKE_BUILD_TYPE STREQUAL "Debug")
-    set(CHECK_SORTED ON)
-else()
-    set(CHECK_SORTED OFF)
-endif()
-
-add_definitions(-DCHECK_SORTED=${CHECK_SORTED})
