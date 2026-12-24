@@ -14,9 +14,14 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Milvus precompiled header - STL + ubiquitous stable third-party & generated
-// protobuf headers. Built once via milvus_core_pch and reused across all
-// Milvus-owned OBJECT targets via CMake REUSE_FROM.
+// Milvus precompiled header (Pareto-optimal Tier B) - STL + ubiquitous stable
+// third-party & generated protobuf headers included across 70-85% of TUs.
+// Built once via milvus_core_pch and reused across all Milvus-owned OBJECT
+// targets via CMake REUSE_FROM.
+//
+// Keep lower-fanout heavy headers (folly/coro/*, arrow/api.h, milvus-storage/*,
+// opentelemetry/*, pb/milvus.pb.h) out of the shared PCH so .gch load time
+// stays small across all translation units.
 
 // ---- STL headers ----
 #include <algorithm>
@@ -30,7 +35,6 @@
 #include <exception>
 #include <filesystem>
 #include <functional>
-#include <iostream>
 #include <limits>
 #include <map>
 #include <memory>
@@ -51,7 +55,7 @@
 #include <variant>
 #include <vector>
 
-// ---- Core third-party headers (stable, included across hundreds of TUs) ----
+// ---- Core third-party headers (included transitively in 450-590+ TUs) ----
 #include "fmt/core.h"
 #include "glog/logging.h"
 #include <boost/align/aligned_allocator.hpp>
@@ -59,44 +63,22 @@
 #include <folly/ExceptionWrapper.h>
 #include <folly/FBVector.h>
 #include <folly/ScopeGuard.h>
-#include <folly/coro/BlockingWait.h>
-#include <folly/coro/Task.h>
-#include <folly/coro/WithCancellation.h>
-#include <folly/executors/CPUThreadPoolExecutor.h>
 #include <folly/futures/Future.h>
 #include <folly/small_vector.h>
 #include <nlohmann/json.hpp>
-#include <roaring/roaring.hh>
 #include <simdjson.h>
 
-// ---- Arrow / Knowhere / Protobuf / CachingLayer / Storage / Observability ----
-#include "arrow/api.h"
-#include "arrow/c/bridge.h"
-#include "arrow/record_batch.h"
+// ---- Arrow type / CachingLayer / Knowhere / Generated Protobuf ----
 #include "arrow/type.h"
 #include "cachinglayer/CacheSlot.h"
-#include "cachinglayer/LoadAdmissionController.h"
 #include "cachinglayer/Manager.h"
-#include "cachinglayer/Translator.h"
-#include "cachinglayer/Utils.h"
-#include "google/protobuf/message.h"
-#include "google/protobuf/text_format.h"
 #include "knowhere/binaryset.h"
 #include "knowhere/comp/index_param.h"
 #include "knowhere/dataset.h"
 #include "knowhere/expected.h"
 #include "knowhere/operands.h"
 #include "knowhere/sparse_utils.h"
-#include "milvus-storage/column_groups.h"
-#include "milvus-storage/common/extend_status.h"
-#include "milvus-storage/common/metadata.h"
-#include "milvus-storage/filesystem/fs.h"
-#include "milvus-storage/properties.h"
-#include "milvus-storage/reader.h"
-#include "opentelemetry/trace/span.h"
 #include "pb/common.pb.h"
-#include "pb/index_cgo_msg.pb.h"
 #include "pb/plan.pb.h"
 #include "pb/schema.pb.h"
 #include "pb/segcore.pb.h"
-#include "prometheus/histogram.h"
