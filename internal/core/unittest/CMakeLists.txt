@@ -375,21 +375,20 @@ if (MILVUS_USE_PCH)
         $<$<COMPILE_LANGUAGE:CXX>:${CMAKE_HOME_DIRECTORY}/cmake/milvus_test_pch.hxx>
     )
     if (CMAKE_VERSION VERSION_GREATER_EQUAL "3.22")
-        add_library(milvus_test_pch OBJECT
-            ${CMAKE_HOME_DIRECTORY}/cmake/milvus_pch_stub.cpp)
-        target_link_libraries(milvus_test_pch PRIVATE
-            GTest::gtest GTest::gmock milvus_conan_deps)
-        if (CMAKE_BUILD_TYPE STREQUAL "Release" AND NOT "${MILVUS_UNITTEST_OPT_LEVEL}" STREQUAL "")
-            target_compile_options(milvus_test_pch PRIVATE
-                $<$<COMPILE_LANGUAGE:CXX>:${MILVUS_UNITTEST_OPT_LEVEL}>)
-        endif()
-        target_precompile_headers(milvus_test_pch PRIVATE ${MILVUS_TEST_PCH_HEADERS})
+        # Build the test PCH on all_tests (an EXECUTABLE compiled with -fPIE)
+        # so sibling test executables reuse the exact same -fPIE PCH cleanly
+        # under -Werror=invalid-pch.
+        target_precompile_headers(all_tests PRIVATE ${MILVUS_TEST_PCH_HEADERS})
         if (MILVUS_PCH_CXX_COMPILER_LAUNCHER)
-            set_property(TARGET milvus_test_pch PROPERTY
+            set_property(TARGET all_tests PROPERTY
                 CXX_COMPILER_LAUNCHER "${MILVUS_PCH_CXX_COMPILER_LAUNCHER}")
         endif()
-        foreach(_ut_target ${MILVUS_UT_ACCEL_TARGETS})
-            target_precompile_headers(${_ut_target} REUSE_FROM milvus_test_pch)
+        foreach(_ut_target
+            index_tests
+            index_runtime_acceptance_test
+            json_stats_test
+            test_json_uint64)
+            target_precompile_headers(${_ut_target} REUSE_FROM all_tests)
             if (MILVUS_PCH_CXX_COMPILER_LAUNCHER)
                 set_property(TARGET ${_ut_target} PROPERTY
                     CXX_COMPILER_LAUNCHER "${MILVUS_PCH_CXX_COMPILER_LAUNCHER}")
