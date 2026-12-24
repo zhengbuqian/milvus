@@ -14,7 +14,9 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Milvus unit test precompiled header: extends milvus_pch.hxx with GTest/GMock.
-#include "milvus_pch.hxx"
+// Milvus unit test precompiled header: include GTest/GMock BEFORE
+// milvus_pch.hxx (which transitively defines the Assert() macro from
+// common/EasyAssert.h, colliding with testing::internal::Assert in gmock).
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
+#include "milvus_pch.hxx"
