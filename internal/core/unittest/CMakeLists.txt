@@ -43,6 +43,7 @@ file(GLOB_RECURSE SOURCE_TEST_FILES
 set(MILVUS_TEST_FILES
         ${SOURCE_TEST_FILES}
         init_gtest.cpp
+        test_utils/DataGen.cpp
         test_bloom_filter_expr.cpp
         test_roaring_filter_expr.cpp
         test_loading.cpp
@@ -239,7 +240,8 @@ add_executable(index_tests init_gtest.cpp ${INDEX_TEST_FILES} ${INDEX_TEST_SUPPO
 set_source_files_properties(
         ${CMAKE_HOME_DIRECTORY}/src/index/vector/VectorDiskFamilyTest.cpp
         PROPERTIES COMPILE_DEFINITIONS NOT_COMPILE_FOR_SWIG
-                   SKIP_PRECOMPILE_HEADERS ON)
+                   SKIP_PRECOMPILE_HEADERS ON
+                   SKIP_UNITY_BUILD_INCLUSION ON)
 if (CMAKE_SYSTEM_PROCESSOR STREQUAL "x86_64")
     set_property(SOURCE
             ${CMAKE_HOME_DIRECTORY}/src/index/vector/VectorDiskFamilyTest.cpp
@@ -367,6 +369,17 @@ if (CMAKE_BUILD_TYPE STREQUAL "Release" AND NOT "${MILVUS_UNITTEST_OPT_LEVEL}" S
     foreach(_ut_target ${MILVUS_UT_ACCEL_TARGETS})
         target_compile_options(${_ut_target} PRIVATE
             $<$<COMPILE_LANGUAGE:CXX>:${MILVUS_UNITTEST_OPT_LEVEL}>)
+    endforeach()
+endif()
+
+if (MILVUS_UNITY_BUILD)
+    # Batch unit test TUs to avoid re-parsing internal Milvus headers
+    # (SegmentInterface, ChunkedSegmentSealedImpl, Expr, DataGen, etc.)
+    # hundreds of times.
+    foreach(_ut_unity_target all_tests index_tests json_stats_test)
+        set_target_properties(${_ut_unity_target} PROPERTIES
+            UNITY_BUILD ON
+            UNITY_BUILD_BATCH_SIZE 8)
     endforeach()
 endif()
 

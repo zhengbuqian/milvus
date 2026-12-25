@@ -73,7 +73,7 @@ define_option_string(MILVUS_UNITTEST_OPT_LEVEL
         "Optimization flag override for C++ unit test harnesses in Release builds"
         "-O1")
 
-define_option(MILVUS_UNITY_BUILD "Use CMake unity (jumbo) build to speed up compilation" OFF)
+define_option(MILVUS_UNITY_BUILD "Use CMake unity (jumbo) build to speed up compilation" ON)
 
 define_option(MILVUS_USE_SPLIT_DWARF
         "Split DWARF debug info into external .dwo files for build trees that preserve them" OFF)
