@@ -67,6 +67,12 @@ define_option(MILVUS_USE_CCACHE "Use ccache when compiling (if available)" ON)
 
 define_option(MILVUS_USE_PCH "Use precompiled headers to speed up compilation" ON)
 
+define_option(MILVUS_USE_FAST_LINKER "Use lld or mold linker on Linux when available" ON)
+
+define_option_string(MILVUS_UNITTEST_OPT_LEVEL
+        "Optimization flag override for C++ unit test harnesses in Release builds"
+        "-O1")
+
 define_option(MILVUS_UNITY_BUILD "Use CMake unity (jumbo) build to speed up compilation" OFF)
 
 define_option(MILVUS_USE_SPLIT_DWARF
