@@ -455,7 +455,7 @@ if (MILVUS_USE_PCH)
         # dedicated donor avoids serializing index_tests and sibling test
         # executables behind all_tests' link step in Ninja.
         add_library(milvus_test_pch OBJECT EXCLUDE_FROM_ALL
-            ${CMAKE_HOME_DIRECTORY}/cmake/pch_anchor.cpp)
+            ${CMAKE_HOME_DIRECTORY}/cmake/milvus_pch_stub.cpp)
         set_target_properties(milvus_test_pch PROPERTIES
             POSITION_INDEPENDENT_CODE OFF
             UNITY_BUILD OFF)
