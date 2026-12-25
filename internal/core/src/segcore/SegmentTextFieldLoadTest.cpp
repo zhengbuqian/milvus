@@ -67,7 +67,7 @@ ExpectNullRows(const index::IIndexReaderBase& reader,
 
 TEST(SegmentTextFieldLoadTest, MultipleFieldDataBatchesKeepGlobalNullOffsets) {
     auto schema = GenTestSchema({}, true);
-    auto data = DataGen(schema, 8);
+    auto data = text_test::DataGen(schema, 8);
     auto manager =
         storage::CreateChunkManager(get_default_local_storage_config());
     auto info = PrepareInsertBinlog(1, 2, 3, data, manager);
@@ -94,7 +94,7 @@ TEST(SegmentTextFieldLoadTest, MultipleFieldDataBatchesKeepGlobalNullOffsets) {
 
 TEST(SegmentTextFieldLoadTest, SingleNullableFieldDataBatchPreservesRows) {
     auto schema = GenTestSchema({}, true);
-    auto data = DataGen(schema, 4);
+    auto data = text_test::DataGen(schema, 4);
     auto manager =
         storage::CreateChunkManager(get_default_local_storage_config());
     auto info = PrepareInsertBinlog(1, 2, 3, data, manager);
@@ -120,7 +120,7 @@ CheckLoadedSuffix(const std::vector<std::string>& inserted,
                   const std::vector<bool>& valid) {
     auto schema = GenTestSchema({}, true);
     auto segment = CreateGrowingSegment(schema, empty_index_meta);
-    auto first = DataGen(schema, inserted.size());
+    auto first = text_test::DataGen(schema, inserted.size());
     auto* strings = first.raw_->mutable_fields_data(1)
                         ->mutable_scalars()
                         ->mutable_string_data();
@@ -134,7 +134,7 @@ CheckLoadedSuffix(const std::vector<std::string>& inserted,
                     first.timestamps_.data(),
                     first.owner);
 
-    auto second = DataGen(schema, loaded.size(), 0, inserted.size());
+    auto second = text_test::DataGen(schema, loaded.size(), 0, inserted.size());
     auto manager =
         storage::CreateChunkManager(get_default_local_storage_config());
     auto info = PrepareInsertBinlog(1, 2, 3, second, manager);
@@ -249,7 +249,7 @@ TEST(SegmentTextFieldLoadTest, SealedTextIndexDecodesRemoteLobReferences) {
         "plain text", std::string(72 * 1024, 'x') + " " + term, "another row"};
     const auto lob_path = root->Path() + "/partition/lobs/101";
     auto refs = WriteLobReferences(lob_path, texts);
-    auto data = DataGen(schema, refs.size());
+    auto data = text_test::DataGen(schema, refs.size());
     auto* strings = data.raw_->mutable_fields_data(1)
                         ->mutable_scalars()
                         ->mutable_string_data();
@@ -392,7 +392,7 @@ TEST(SegmentTextFieldLoadTest,
     EXPECT_EQ(growing->GetFieldLogicalSizes(&pk_field_id, 1, &size), 0);
 
     const std::string replay_text = "wal replay";
-    auto replay = DataGen(schema, 1, 42, rows);
+    auto replay = text_test::DataGen(schema, 1, 42, rows);
     replay.raw_->mutable_fields_data(1)
         ->mutable_scalars()
         ->mutable_string_data()

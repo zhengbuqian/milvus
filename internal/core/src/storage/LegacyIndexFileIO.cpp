@@ -200,7 +200,7 @@ WriteTargetAsync(const EntryTarget& target,
                 const auto start = std::chrono::steady_clock::now();
                 disk->staging->WriteAt(
                     disk->offset + offset, bytes.data(), bytes.size());
-                monitor::internal_storage_write_disk_duration.Observe(
+                milvus::monitor::internal_storage_write_disk_duration.Observe(
                     std::chrono::duration_cast<std::chrono::milliseconds>(
                         std::chrono::steady_clock::now() - start)
                         .count());
@@ -228,7 +228,7 @@ ReadLegacyUnit(milvus::InputStream& input,
     // Observe each read/decode unit before consumption; concurrent disk writes
     // overlap downloads and cannot be subtracted from the load's wall time.
     const auto observe_read = [&] {
-        monitor::internal_storage_download_duration.Observe(
+        milvus::monitor::internal_storage_download_duration.Observe(
             std::chrono::duration_cast<std::chrono::milliseconds>(
                 std::chrono::steady_clock::now() - start_read)
                 .count());
@@ -847,7 +847,7 @@ ReadLegacyIndexFilesAsync(std::span<const LegacyIndexFile> files,
                     const auto start = std::chrono::steady_clock::now();
                     ThrowIfCancelled(token, "LegacyIndexFileIO::FinishTarget");
                     disk->staging->Finish();
-                    monitor::internal_storage_write_disk_duration.Observe(
+                    milvus::monitor::internal_storage_write_disk_duration.Observe(
                         std::chrono::duration_cast<std::chrono::milliseconds>(
                             std::chrono::steady_clock::now() - start)
                             .count());

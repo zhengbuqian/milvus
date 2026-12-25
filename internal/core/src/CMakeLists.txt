@@ -128,7 +128,7 @@ if (MILVUS_UNITY_BUILD)
         milvus_rescores)
         set_target_properties(${_target} PROPERTIES
             UNITY_BUILD ON
-            UNITY_BUILD_BATCH_SIZE 8)
+            UNITY_BUILD_BATCH_SIZE 12)
     endforeach()
 
     # For milvus_index, per-family {Artifact, Builder, Reader} groups are

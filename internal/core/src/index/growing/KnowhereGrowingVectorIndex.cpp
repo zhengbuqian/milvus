@@ -72,7 +72,7 @@ struct GrowingBuildExecutor {
         executor.setThreadDeathTimeout(std::chrono::seconds(2));
         sampler.addFunction(
             [this] {
-                monitor::internal_core_growing_index_pool_queue_depth.Set(
+                milvus::monitor::internal_core_growing_index_pool_queue_depth.Set(
                     executor.getPoolStats().pendingTaskCount);
             },
             std::chrono::seconds(2),
@@ -538,11 +538,11 @@ KnowhereGrowingVectorIndex<T>::DisableAsyncBuild(const char* reason,
     engine_.reset();
     // Diagnostics are best effort once raw fallback has been selected.
     try {
-        auto* counter = &monitor::internal_core_growing_index_build_failures;
+        auto* counter = &milvus::monitor::internal_core_growing_index_build_failures;
         if (kind == AsyncBuildFailure::kDeadline) {
-            counter = &monitor::internal_core_growing_index_deadline_failures;
+            counter = &milvus::monitor::internal_core_growing_index_deadline_failures;
         } else if (kind == AsyncBuildFailure::kSubmit) {
-            counter = &monitor::internal_core_growing_index_submit_failures;
+            counter = &milvus::monitor::internal_core_growing_index_submit_failures;
         }
         counter->Increment();
         LOG_WARN("async growing index disabled, retaining raw fallback: {}",
@@ -628,7 +628,7 @@ KnowhereGrowingVectorIndex<T>::BuildAndCatchUp() {
     }
     const auto build_start = Clock::now();
     BuildFromSource(build_threshold_, logical);
-    monitor::internal_core_growing_index_build_latency.Observe(
+    milvus::monitor::internal_core_growing_index_build_latency.Observe(
         ElapsedMs(build_start));
     BuildHook(GrowingBuildPhase::kAfterBuild);
 
@@ -720,7 +720,7 @@ KnowhereGrowingVectorIndex<T>::BuildAndCatchUp() {
         if (release_raw) {
             async_build_.on_raw_owned(logical);
         }
-        monitor::internal_core_growing_index_catchup_latency.Observe(
+        milvus::monitor::internal_core_growing_index_catchup_latency.Observe(
             ElapsedMs(catchup_start));
         return;
     }

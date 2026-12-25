@@ -32,7 +32,7 @@ TEST(SegmentTextMatchTest, GrowingNaive) {
 
     int64_t N = 2;
     uint64_t seed = 19190504;
-    auto raw_data = DataGen(schema, N, seed);
+    auto raw_data = text_test::DataGen(schema, N, seed);
     auto str_col = raw_data.raw_->mutable_fields_data()
                        ->at(1)
                        .mutable_scalars()
@@ -151,7 +151,7 @@ TEST(SegmentTextMatchTest, GrowingIndexAheadOfActiveCount) {
     // Batch 1: 3 rows with timestamps 0,1,2
     int64_t N1 = 3;
     uint64_t seed = 19190504;
-    auto data1 = DataGen(schema, N1, seed);
+    auto data1 = text_test::DataGen(schema, N1, seed);
     auto str_col1 = data1.raw_->mutable_fields_data()
                         ->at(1)
                         .mutable_scalars()
@@ -166,7 +166,7 @@ TEST(SegmentTextMatchTest, GrowingIndexAheadOfActiveCount) {
 
     // Batch 2: 2 rows with timestamps 3,4 (later than batch 1)
     int64_t N2 = 2;
-    auto data2 = DataGen(schema, N2, seed, N1);  // ts_offset=N1 → ts 3,4
+    auto data2 = text_test::DataGen(schema, N2, seed, N1);  // ts_offset=N1 → ts 3,4
     // Fix row_ids to continue from batch 1
     for (int i = 0; i < N2; i++) {
         data2.row_ids_[i] = N1 + i;
@@ -225,7 +225,7 @@ TEST(SegmentTextMatchTest, GrowingNaiveNullable) {
 
     int64_t N = 3;
     uint64_t seed = 19190504;
-    auto raw_data = DataGen(schema, N, seed);
+    auto raw_data = text_test::DataGen(schema, N, seed);
     auto str_col = raw_data.raw_->mutable_fields_data()
                        ->at(1)
                        .mutable_scalars()
@@ -327,7 +327,7 @@ TEST(SegmentTextMatchTest, SealedNaive) {
 
     int64_t N = 2;
     uint64_t seed = 19190504;
-    auto raw_data = DataGen(schema, N, seed);
+    auto raw_data = text_test::DataGen(schema, N, seed);
     auto str_col = raw_data.raw_->mutable_fields_data()
                        ->at(1)
                        .mutable_scalars()
@@ -423,7 +423,7 @@ TEST(SegmentTextMatchTest, SealedReopenRebuildsAfterTextStatsAreRemoved) {
     auto schema =
         Schema::ParseFrom(GenTestSchema({{WARMUP_KEY, "disable"}})->ToProto());
     const FieldId field_id(101);
-    auto raw_data = DataGen(schema, 2);
+    auto raw_data = text_test::DataGen(schema, 2);
     auto* strings = raw_data.raw_->mutable_fields_data(1)
                         ->mutable_scalars()
                         ->mutable_string_data();
@@ -470,7 +470,7 @@ TEST(SegmentTextMatchTest, SealedNaiveNullable) {
 
     int64_t N = 3;
     uint64_t seed = 19190504;
-    auto raw_data = DataGen(schema, N, seed);
+    auto raw_data = text_test::DataGen(schema, N, seed);
     auto str_col = raw_data.raw_->mutable_fields_data()
                        ->at(1)
                        .mutable_scalars()
@@ -570,7 +570,7 @@ TEST(SegmentTextMatchTest, GrowingJieBa) {
 
     int64_t N = 2;
     uint64_t seed = 19190504;
-    auto raw_data = DataGen(schema, N, seed);
+    auto raw_data = text_test::DataGen(schema, N, seed);
     auto str_col = raw_data.raw_->mutable_fields_data()
                        ->at(1)
                        .mutable_scalars()
@@ -661,7 +661,7 @@ TEST(SegmentTextMatchTest, GrowingJieBaNullable) {
 
     int64_t N = 3;
     uint64_t seed = 19190504;
-    auto raw_data = DataGen(schema, N, seed);
+    auto raw_data = text_test::DataGen(schema, N, seed);
     auto str_col = raw_data.raw_->mutable_fields_data()
                        ->at(1)
                        .mutable_scalars()
@@ -761,7 +761,7 @@ TEST(SegmentTextMatchTest, SealedJieBa) {
 
     int64_t N = 2;
     uint64_t seed = 19190504;
-    auto raw_data = DataGen(schema, N, seed);
+    auto raw_data = text_test::DataGen(schema, N, seed);
     auto str_col = raw_data.raw_->mutable_fields_data()
                        ->at(1)
                        .mutable_scalars()
@@ -845,7 +845,7 @@ TEST(SegmentTextMatchTest, SealedJieBaNullable) {
 
     int64_t N = 3;
     uint64_t seed = 19190504;
-    auto raw_data = DataGen(schema, N, seed);
+    auto raw_data = text_test::DataGen(schema, N, seed);
     auto str_col = raw_data.raw_->mutable_fields_data()
                        ->at(1)
                        .mutable_scalars()
@@ -951,7 +951,7 @@ TEST(SegmentTextMatchTest, GrowingLoadData) {
                                         "baseball",
                                         "kungfu, football",
                                         ""};
-    auto raw_data = DataGen(schema, N);
+    auto raw_data = text_test::DataGen(schema, N);
     auto str_col = raw_data.raw_->mutable_fields_data()
                        ->at(1)
                        .mutable_scalars()
@@ -999,7 +999,7 @@ TEST(SegmentTextMatchTest, ConcurrentReadWriteWithNull) {
     auto seg = CreateGrowingSegment(schema, empty_index_meta);
     int64_t N = 1000;
     uint64_t seed = 19190504;
-    auto raw_data = DataGen(schema, N, seed);
+    auto raw_data = text_test::DataGen(schema, N, seed);
     auto str_col_valid = raw_data.raw_->mutable_fields_data()
                              ->at(1)
                              .mutable_scalars()

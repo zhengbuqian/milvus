@@ -224,12 +224,12 @@ TEST(ThreadPool, RegistryMetricsObserveNativeSuccessfulAndFailedTasks) {
                                   1.0F / std::max(1, CPU_NUM));
     ASSERT_EQ(pool.numThreads(), 1);
     auto& submitted =
-        monitor::internal_storage_pool_task_submitted_total_middle;
+        milvus::monitor::internal_storage_pool_task_submitted_total_middle;
     auto& completed =
-        monitor::internal_storage_pool_task_completed_total_middle;
-    auto& queued = monitor::internal_storage_pool_queue_duration_seconds_middle;
+        milvus::monitor::internal_storage_pool_task_completed_total_middle;
+    auto& queued = milvus::monitor::internal_storage_pool_queue_duration_seconds_middle;
     auto& executed =
-        monitor::internal_storage_pool_execute_duration_seconds_middle;
+        milvus::monitor::internal_storage_pool_execute_duration_seconds_middle;
     ASSERT_TRUE(WaitForPoolState([&] {
         return submitted.Value() == completed.Value() &&
                pool.getPoolStats().pendingTaskCount == 0;
@@ -264,13 +264,13 @@ TEST(ThreadPool, RegistryMetricsObserveNativeSuccessfulAndFailedTasks) {
     });
     ASSERT_EQ(first_started.wait_for(std::chrono::seconds(2)),
               std::future_status::ready);
-    EXPECT_EQ(monitor::internal_storage_pool_capacity_middle.Value(), 1);
+    EXPECT_EQ(milvus::monitor::internal_storage_pool_capacity_middle.Value(), 1);
     EXPECT_TRUE(WaitForPoolState([&] {
-        return monitor::internal_storage_pool_active_threads_middle.Value() ==
+        return milvus::monitor::internal_storage_pool_active_threads_middle.Value() ==
                    1 &&
-               monitor::internal_storage_pool_idle_threads_middle.Value() ==
+               milvus::monitor::internal_storage_pool_idle_threads_middle.Value() ==
                    0 &&
-               monitor::internal_storage_pool_queue_depth_middle.Value() == 1;
+               milvus::monitor::internal_storage_pool_queue_depth_middle.Value() == 1;
     }));
     EXPECT_EQ(submitted.Value(), before_submitted + 2);
     release.set_value();
@@ -284,9 +284,9 @@ TEST(ThreadPool, RegistryMetricsObserveNativeSuccessfulAndFailedTasks) {
     EXPECT_EQ(queued.Collect().histogram.sample_count, before_queued + 2);
     EXPECT_EQ(executed.Collect().histogram.sample_count, before_executed + 2);
     EXPECT_TRUE(WaitForPoolState([&] {
-        return monitor::internal_storage_pool_active_threads_middle.Value() ==
+        return milvus::monitor::internal_storage_pool_active_threads_middle.Value() ==
                    0 &&
-               monitor::internal_storage_pool_queue_depth_middle.Value() == 0;
+               milvus::monitor::internal_storage_pool_queue_depth_middle.Value() == 0;
     }));
 }
 

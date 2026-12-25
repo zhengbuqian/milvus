@@ -42,7 +42,7 @@ TEST(ExprCacheFlightTextTest,
         ExprResCacheManager::SetEnabled(false);
     });
     auto schema = GenTestSchema({}, true);
-    auto data = DataGen(schema, 4);
+    auto data = text_test::DataGen(schema, 4);
     auto* strings = data.raw_->mutable_fields_data()->at(1).mutable_scalars();
     const std::vector<std::string> text{
         "red blue", "red green blue", "blue red", ""};

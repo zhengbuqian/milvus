@@ -1216,15 +1216,5 @@ class PhyUnaryRangeFilterExpr : public SegmentExpr {
         cached_like_matcher_ = std::make_unique<LikePatternMatcher>(pattern);
     }
 };
-
-template <>
-bool
-PhyUnaryRangeFilterExpr::CanUseIndexForArray<milvus::Array>();
-
-template <>
-VectorPtr
-PhyUnaryRangeFilterExpr::ExecRangeVisitorImplArrayForIndex<proto::plan::Array>(
-    EvalCtx& context);
-
 }  // namespace exec
 }  // namespace milvus

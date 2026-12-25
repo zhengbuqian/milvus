@@ -23,3 +23,9 @@
 #include <gtest/gtest.h>
 #include "common/protobuf_utils_c.h"
 #include "milvus_pch.hxx"
+
+// ---- High-fanout test & segment/expression headers ----
+#include "segcore/SegmentSealed.h"
+#include "segcore/ChunkedSegmentSealedImpl.h"
+#include "exec/expression/Expr.h"
+#include "test_utils/DataGen.h"

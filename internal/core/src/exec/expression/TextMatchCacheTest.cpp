@@ -68,7 +68,7 @@ TEST(TextMatchCacheTest, ExprResCacheSealed) {
 
         int64_t N = 2;
         uint64_t seed = 19190504;
-        auto raw_data = DataGen(schema, N, seed);
+        auto raw_data = text_test::DataGen(schema, N, seed);
         auto str_col = raw_data.raw_->mutable_fields_data()
                            ->at(1)
                            .mutable_scalars()
@@ -117,7 +117,7 @@ TEST(TextMatchCacheTest, ExprResCacheFilterBitsDoesNotDuplicateTextMatchEntry) {
 
         int64_t N = 2;
         uint64_t seed = 19190504;
-        auto raw_data = DataGen(schema, N, seed);
+        auto raw_data = text_test::DataGen(schema, N, seed);
         auto str_col = raw_data.raw_->mutable_fields_data()
                            ->at(1)
                            .mutable_scalars()
@@ -224,7 +224,7 @@ TEST(TextMatchCacheTest, FilterCachesDistinguishTextPredicates) {
 
         int64_t N = 2;
         uint64_t seed = 19190504;
-        auto raw_data = DataGen(schema, N, seed);
+        auto raw_data = text_test::DataGen(schema, N, seed);
         auto str_col = raw_data.raw_->mutable_fields_data()
                            ->at(1)
                            .mutable_scalars()
@@ -272,7 +272,7 @@ TEST(TextMatchCacheTest, FilterCachesRespectEntityTTLPhysicalTime) {
         schema->set_ttl_field_id(ttl_fid);
 
         int64_t N = 2;
-        auto raw_data = DataGen(schema, N, 19190504);
+        auto raw_data = text_test::DataGen(schema, N, 19190504);
         for (auto& field_data : *raw_data.raw_->mutable_fields_data()) {
             if (field_data.field_id() == ttl_fid.get()) {
                 auto* data =
@@ -324,7 +324,7 @@ TEST(TextMatchCacheTest, ExprResCacheGrowingTextBypassesReadAndWrite) {
 
         auto schema = GenTestSchema();
         constexpr int64_t N = 2;
-        auto raw_data = DataGen(schema, N);
+        auto raw_data = text_test::DataGen(schema, N);
         auto* strings = raw_data.raw_->mutable_fields_data()
                             ->at(1)
                             .mutable_scalars()
@@ -396,7 +396,7 @@ TEST(TextMatchCacheTest, EntityTTLSkipsDynamicCacheButKeepsStableLeafPolicies) {
                 schema->AddDebugField("ttl", DataType::TIMESTAMPTZ, true);
             schema->set_primary_field_id(pk);
             schema->set_ttl_field_id(ttl);
-            auto data = DataGen(schema, 3);
+            auto data = text_test::DataGen(schema, 3);
             for (auto& field : *data.raw_->mutable_fields_data()) {
                 if (field.field_id() == user.get()) {
                     for (int i = 0; i < 3; ++i) {
@@ -483,7 +483,7 @@ TEST(TextMatchCacheTest, WholeHitMovesPairAndKeepsOutputLease) {
         ASSERT_TRUE(manager.SetConfig(config));
         ExprResCacheManager::SetEnabled(true);
         auto schema = GenTestSchema();
-        auto data = DataGen(schema, 2, 19190504);
+        auto data = text_test::DataGen(schema, 2, 19190504);
         auto* strings = data.raw_->mutable_fields_data()
                             ->at(1)
                             .mutable_scalars()
