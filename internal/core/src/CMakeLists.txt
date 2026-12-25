@@ -119,27 +119,24 @@ milvus_add_pkg_config("milvus_core")
 # Keep unity builds scoped to first-party code. Enabling CMAKE_UNITY_BUILD
 # globally also changes vendored targets (notably Knowhere/FAISS), which contain
 # translation-unit-local symbols that collide when their sources are merged.
-# Protobuf-generated sources are not unity-compatible, while milvus_query was
-# slower in isolation because merging its ten sources reduced parallelism.
-#
-# milvus_index is deliberately NOT in this list. Its sources are laid out as
-# one parallel unit per index family (index/scalar/<family>/{Artifact,Builder,
-# Loader,Reader}.cpp), and that symmetry is expressed by giving every family the
-# same translation-unit-local helper names: 47 function/constant names and 4
-# file-scope type names (RuntimeParams, EffectiveLoadOptions, PersistedEntries,
-# StagingDirectory) are each defined in 2-8 of its 61 translation units.
-# Merging any two of them is a redefinition, and the collisions span nearly
-# every file, so neither SKIP_UNITY_BUILD_INCLUSION nor UNITY_GROUP leaves a
-# useful batch behind. Re-enabling it means prefixing or per-family-namespacing
-# those helpers first.
+# Protobuf-generated sources are not unity-compatible.
 if (MILVUS_UNITY_BUILD)
     foreach(_target
-        milvus_common milvus_storage milvus_storage_artifact milvus_segcore
-        milvus_exec)
+        milvus_common milvus_monitor milvus_grep milvus_mmap
+        milvus_storage milvus_storage_artifact milvus_query milvus_segcore
+        milvus_indexbuilder milvus_clustering milvus_exec milvus_futures
+        milvus_rescores)
         set_target_properties(${_target} PROPERTIES
             UNITY_BUILD ON
             UNITY_BUILD_BATCH_SIZE 8)
     endforeach()
+
+    # For milvus_index, per-family {Artifact, Builder, Reader} groups are
+    # assigned in src/index/CMakeLists.txt using UNITY_BUILD_MODE GROUP so
+    # families do not collide on shared TU-local helper names in *Loader.cpp.
+    set_target_properties(milvus_index PROPERTIES
+        UNITY_BUILD ON
+        UNITY_BUILD_MODE GROUP)
 endif()
 
 # ---- Precompiled Headers (PCH) ----

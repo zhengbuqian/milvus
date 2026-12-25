@@ -14,9 +14,12 @@
 // See the License for the specific language governing permissions and
 // limitations under the License.
 
-// Milvus unit test precompiled header: include GTest/GMock BEFORE
-// milvus_pch.hxx (which transitively defines the Assert() macro from
-// common/EasyAssert.h, colliding with testing::internal::Assert in gmock).
+// Milvus unit test precompiled header:
+// - Include GTest/GMock BEFORE milvus_pch.hxx (which transitively defines the
+//   Assert() macro from common/EasyAssert.h, colliding with gmock's Assert).
+// - Include common/protobuf_utils_c.h BEFORE any test TU's `using namespace
+//   milvus;` can make `struct ProtoLayout` ambiguous in unity builds.
 #include <gmock/gmock.h>
 #include <gtest/gtest.h>
+#include "common/protobuf_utils_c.h"
 #include "milvus_pch.hxx"
