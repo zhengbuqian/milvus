@@ -438,6 +438,15 @@ if (MILVUS_UNITY_BUILD)
 endif()
 
 if (MILVUS_USE_PCH)
+    # Files that define preprocessor macros BEFORE their first #include
+    # (e.g. NOT_COMPILE_FOR_SWIG for Knowhere IndexNode ABI layout, or
+    # grep C API fault-injection remapping) must not reuse a PCH compiled
+    # without those definitions.
+    set_source_files_properties(
+        ${CMAKE_HOME_DIRECTORY}/src/index/growing/KnowhereGrowingVectorIndexTest.cpp
+        ${CMAKE_HOME_DIRECTORY}/src/grep/GrepFaultTest.cpp
+        PROPERTIES SKIP_PRECOMPILE_HEADERS ON)
+
     set(MILVUS_TEST_PCH_HEADERS
         $<$<COMPILE_LANGUAGE:CXX>:${CMAKE_HOME_DIRECTORY}/cmake/milvus_test_pch.hxx>
     )
