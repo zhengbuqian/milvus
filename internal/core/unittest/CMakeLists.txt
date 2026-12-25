@@ -366,31 +366,17 @@ set(MILVUS_UT_ACCEL_TARGETS
     test_json_uint64)
 
 if (CMAKE_BUILD_TYPE STREQUAL "Release" AND NOT "${MILVUS_UNITTEST_OPT_LEVEL}" STREQUAL "")
-    foreach(_ut_target ${MILVUS_UT_ACCEL_TARGETS})
+    foreach(_ut_target ${MILVUS_UT_ACCEL_TARGETS} bitset_test)
         target_compile_options(${_ut_target} PRIVATE
             $<$<COMPILE_LANGUAGE:CXX>:${MILVUS_UNITTEST_OPT_LEVEL}>)
     endforeach()
 endif()
 
 if (MILVUS_UNITY_BUILD)
-    # Exclude test files that include header-defined INSTANTIATE_TEST_SUITE_P
-    # fixtures (ExprTestBase.h / ConsumerExprTestBase.h), custom DataGen
-    # overloads (TextMatchTestUtils.h / ConsumerCApiTestUtils.h), or colliding
-    # TU-local helpers / macros, as well as the heaviest standalone test files.
+    # Exclude test files that include custom DataGen overloads
+    # (TextMatchTestUtils.h / ConsumerCApiTestUtils.h), global `using namespace`
+    # leaks, colliding TU-local helpers/macros, or heavy standalone test TUs.
     set_source_files_properties(
-        # ExprTestBase.h & ConsumerExprTestBase.h (header-defined INSTANTIATE_TEST_SUITE_P)
-        ${CMAKE_HOME_DIRECTORY}/src/exec/expression/ExprJsonRangeTest.cpp
-        ${CMAKE_HOME_DIRECTORY}/src/exec/expression/ExprGISMiscTest.cpp
-        ${CMAKE_HOME_DIRECTORY}/src/exec/expression/ExprJsonIndexTest.cpp
-        ${CMAKE_HOME_DIRECTORY}/src/exec/expression/ExprArithOpTest.cpp
-        ${CMAKE_HOME_DIRECTORY}/src/exec/expression/ExprCompareTest.cpp
-        ${CMAKE_HOME_DIRECTORY}/src/exec/expression/ExprRangeTest.cpp
-        ${CMAKE_HOME_DIRECTORY}/src/exec/expression/ExprJsonContainsTest.cpp
-        ${CMAKE_HOME_DIRECTORY}/src/exec/expression/GISCoarseRefineExprTest.cpp
-        ${CMAKE_HOME_DIRECTORY}/src/exec/expression/ExprJsonAdvancedTest.cpp
-        ${CMAKE_HOME_DIRECTORY}/src/exec/expression/ExprTermTest.cpp
-        ${CMAKE_HOME_DIRECTORY}/src/exec/expression/TupleTermLoweringExprTest.cpp
-        ${CMAKE_HOME_DIRECTORY}/src/exec/expression/ExprArithMiscTest.cpp
         # ConsumerCApiTestUtils.h & TextMatchTestUtils.h (custom DataGen / helpers)
         ${CMAKE_HOME_DIRECTORY}/src/segcore/load_index_c_test.cpp
         ${CMAKE_HOME_DIRECTORY}/src/segcore/segment_c_test.cpp
@@ -446,7 +432,7 @@ if (MILVUS_UNITY_BUILD)
     foreach(_ut_unity_target all_tests index_tests json_stats_test)
         set_target_properties(${_ut_unity_target} PROPERTIES
             UNITY_BUILD ON
-            UNITY_BUILD_BATCH_SIZE 8)
+            UNITY_BUILD_BATCH_SIZE 12)
     endforeach()
 endif()
 

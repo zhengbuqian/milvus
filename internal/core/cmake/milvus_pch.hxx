@@ -82,3 +82,8 @@
 #include "pb/plan.pb.h"
 #include "pb/schema.pb.h"
 #include "pb/segcore.pb.h"
+
+// ---- High-fanout Milvus internal headers ----
+#include "common/Types.h"
+#include "common/Schema.h"
+#include "segcore/SegmentInterface.h"
