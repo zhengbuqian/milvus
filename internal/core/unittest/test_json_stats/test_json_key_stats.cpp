@@ -1824,7 +1824,7 @@ class JsonStatsAsyncFileSystem : public arrow::fs::SubTreeFileSystem {
     }
 
     std::atomic<size_t> async_opens{0};
-    std::map<std::string, std::shared_ptr<test::ControlledDirectReadFile>>
+    std::map<std::string, std::shared_ptr<milvus::test::ControlledDirectReadFile>>
         footer_files;
     std::atomic<size_t> sync_footer_opens{0};
     std::function<void()> on_async_open;
@@ -1895,7 +1895,7 @@ TEST_P(JsonStatsPreparationTest, PinsModeAndPreservesLegacyLayout) {
         auto bytes = file->ReadAt(0, file->GetSize().ValueOrDie()).ValueOrDie();
         fs->footer_files.emplace(
             prefix + "/" + name,
-            std::make_shared<test::ControlledDirectReadFile>(
+            std::make_shared<milvus::test::ControlledDirectReadFile>(
                 std::vector<uint8_t>(bytes->data(),
                                      bytes->data() + bytes->size())));
     }
@@ -2071,7 +2071,7 @@ TEST_F(JsonKeyStatsUploadLoadTest, PreparationCancellationDrainsIssuedOpens) {
         std::promise<void> opened;
         auto ready = opened.get_future();
         auto size_future = arrow::Future<int64_t>::Make();
-        std::shared_ptr<test::ControlledDirectReadFile> footer;
+        std::shared_ptr<milvus::test::ControlledDirectReadFile> footer;
         if (with_meta) {
             fs->on_async_open = [&] { opened.set_value(); };
             fs->held_open = arrow::Future<
@@ -2080,7 +2080,7 @@ TEST_F(JsonKeyStatsUploadLoadTest, PreparationCancellationDrainsIssuedOpens) {
             auto input = original_fs->OpenInputFile(path).ValueOrDie();
             auto bytes =
                 input->ReadAt(0, input->GetSize().ValueOrDie()).ValueOrDie();
-            footer = std::make_shared<test::ControlledDirectReadFile>(
+            footer = std::make_shared<milvus::test::ControlledDirectReadFile>(
                 std::vector<uint8_t>(bytes->data(),
                                      bytes->data() + bytes->size()));
             footer->SetSizeFuture(size_future);
