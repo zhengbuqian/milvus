@@ -20,6 +20,8 @@ set_source_files_properties(
     expression/SimdFilterAvx512.cpp
     expression/BinaryArithOpEvalRangeExpr.cpp
     expression/UnaryExpr.cpp
+    expression/UnaryExprJson.cpp
+    expression/UnaryExprArray.cpp
     expression/CompareExpr.cpp
     expression/JsonContainsExpr.cpp
     PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
