@@ -408,6 +408,7 @@ if (MILVUS_UNITY_BUILD)
         ${CMAKE_HOME_DIRECTORY}/src/grep/GrepFaultTest.cpp
         ${CMAKE_HOME_DIRECTORY}/src/index/growing/KnowhereGrowingVectorIndexTest.cpp
         ${CMAKE_HOME_DIRECTORY}/src/index/scalar/bsi/BitSlicedIndexInt32Test.cpp
+        ${CMAKE_HOME_DIRECTORY}/src/index/scalar/bsi/BitSlicedIndexWidthsTest.cpp
         ${CMAKE_HOME_DIRECTORY}/src/index/scalar/inverted/InvertedIndexReaderTest.cpp
         ${CMAKE_HOME_DIRECTORY}/src/index/scalar/sort/SortedIndexReaderTest.cpp
         ${CMAKE_HOME_DIRECTORY}/src/index/scalar/spatial/RTreeIndexReaderTest.cpp
