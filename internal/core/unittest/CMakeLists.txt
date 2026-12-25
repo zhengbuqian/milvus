@@ -401,13 +401,19 @@ if (MILVUS_UNITY_BUILD)
         ${CMAKE_HOME_DIRECTORY}/src/segcore/SegmentTextMatchTest.cpp
         # Overlapping TU-local helpers / heavy standalone test TUs
         ${CMAKE_HOME_DIRECTORY}/src/common/OffsetMappingTest.cpp
+        ${CMAKE_HOME_DIRECTORY}/src/exec/expression/JsonContainsByStatsTest.cpp
         ${CMAKE_HOME_DIRECTORY}/src/grep/GrepFaultTest.cpp
+        ${CMAKE_HOME_DIRECTORY}/src/index/growing/KnowhereGrowingVectorIndexTest.cpp
+        ${CMAKE_HOME_DIRECTORY}/src/index/skipindex_stats/SkipIndexStatsTest.cpp
         ${CMAKE_HOME_DIRECTORY}/src/indexbuilder/VectorDiskBuildSessionTest.cpp
         ${CMAKE_HOME_DIRECTORY}/src/mmap/VortexColumnTest.cpp
         ${CMAKE_HOME_DIRECTORY}/src/query/SearchBruteForceSparseTest.cpp
         ${CMAKE_HOME_DIRECTORY}/src/segcore/vector_index_c_test.cpp
         ${CMAKE_HOME_DIRECTORY}/src/storage/ArrowFileSystemChunkManagerTest.cpp
         test_exec.cpp
+        test_float16.cpp
+        test_iterative_filter.cpp
+        test_query.cpp
         test_search_group_by.cpp
         test_sealed.cpp
         test_element_filter.cpp
