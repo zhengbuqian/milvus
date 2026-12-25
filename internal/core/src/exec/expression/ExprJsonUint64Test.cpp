@@ -38,9 +38,9 @@ using namespace milvus;
 using namespace milvus::exec;
 
 // Helper: create a Json object from a raw JSON string.
-static Json
+static milvus::Json
 makeJson(const std::string& s) {
-    return Json(simdjson::padded_string(s));
+    return milvus::Json(simdjson::padded_string(s));
 }
 
 // ═══════════════════════════════════════════════════════════════════════════════

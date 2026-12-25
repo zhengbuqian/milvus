@@ -30,6 +30,7 @@ using namespace milvus;
 using namespace milvus::query;
 using namespace milvus::segcore;
 using namespace milvus::segcore::text_test;
+using milvus::segcore::text_test::DataGen;
 
 namespace {
 

@@ -42,19 +42,19 @@ using namespace milvus::storage;
 namespace {
 
 struct ListMetricsSnapshot {
-    const double success = monitor::internal_storage_op_count_list_suc.Value();
-    const double failure = monitor::internal_storage_op_count_list_fail.Value();
+    const double success = milvus::monitor::internal_storage_op_count_list_suc.Value();
+    const double failure = milvus::monitor::internal_storage_op_count_list_fail.Value();
     const uint64_t latency_count =
-        monitor::internal_storage_request_latency_list.Collect()
+        milvus::monitor::internal_storage_request_latency_list.Collect()
             .histogram.sample_count;
 
     void
     ExpectDelta(const uint64_t successes, const uint64_t failures) const {
-        EXPECT_EQ(monitor::internal_storage_op_count_list_suc.Value(),
+        EXPECT_EQ(milvus::monitor::internal_storage_op_count_list_suc.Value(),
                   success + successes);
-        EXPECT_EQ(monitor::internal_storage_op_count_list_fail.Value(),
+        EXPECT_EQ(milvus::monitor::internal_storage_op_count_list_fail.Value(),
                   failure + failures);
-        EXPECT_EQ(monitor::internal_storage_request_latency_list.Collect()
+        EXPECT_EQ(milvus::monitor::internal_storage_request_latency_list.Collect()
                       .histogram.sample_count,
                   latency_count + successes + failures);
     }

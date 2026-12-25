@@ -34,6 +34,7 @@
 namespace milvus::segcore {
 namespace {
 using namespace text_test;
+using text_test::DataGen;
 
 FieldDataPtr
 TextBatch(const std::vector<std::string>& texts,

@@ -480,7 +480,7 @@ TEST_F(DeadlineGrowingVectorIndexTest, NullOnlyFinalizeDeferralHonorsDeadline) {
         growing_build_test_hook = {};
     });
     auto& deadline_failures =
-        monitor::internal_core_growing_index_deadline_failures;
+        milvus::monitor::internal_core_growing_index_deadline_failures;
     const auto failures_before = deadline_failures.Value();
 
     const std::array<bool, 3> exact_threshold_valid{true, false, true};
