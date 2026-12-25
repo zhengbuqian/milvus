@@ -373,6 +373,47 @@ if (CMAKE_BUILD_TYPE STREQUAL "Release" AND NOT "${MILVUS_UNITTEST_OPT_LEVEL}" S
 endif()
 
 if (MILVUS_UNITY_BUILD)
+    # Exclude test files that include header-defined INSTANTIATE_TEST_SUITE_P
+    # fixtures (ExprTestBase.h / ConsumerExprTestBase.h), custom DataGen
+    # overloads (TextMatchTestUtils.h / ConsumerCApiTestUtils.h), or colliding
+    # TU-local helpers / macros, as well as the heaviest standalone test files.
+    set_source_files_properties(
+        # ExprTestBase.h & ConsumerExprTestBase.h (header-defined INSTANTIATE_TEST_SUITE_P)
+        ${CMAKE_HOME_DIRECTORY}/src/exec/expression/ExprJsonRangeTest.cpp
+        ${CMAKE_HOME_DIRECTORY}/src/exec/expression/ExprGISMiscTest.cpp
+        ${CMAKE_HOME_DIRECTORY}/src/exec/expression/ExprJsonIndexTest.cpp
+        ${CMAKE_HOME_DIRECTORY}/src/exec/expression/ExprArithOpTest.cpp
+        ${CMAKE_HOME_DIRECTORY}/src/exec/expression/ExprCompareTest.cpp
+        ${CMAKE_HOME_DIRECTORY}/src/exec/expression/ExprRangeTest.cpp
+        ${CMAKE_HOME_DIRECTORY}/src/exec/expression/ExprJsonContainsTest.cpp
+        ${CMAKE_HOME_DIRECTORY}/src/exec/expression/GISCoarseRefineExprTest.cpp
+        ${CMAKE_HOME_DIRECTORY}/src/exec/expression/ExprJsonAdvancedTest.cpp
+        ${CMAKE_HOME_DIRECTORY}/src/exec/expression/ExprTermTest.cpp
+        ${CMAKE_HOME_DIRECTORY}/src/exec/expression/TupleTermLoweringExprTest.cpp
+        ${CMAKE_HOME_DIRECTORY}/src/exec/expression/ExprArithMiscTest.cpp
+        # ConsumerCApiTestUtils.h & TextMatchTestUtils.h (custom DataGen / helpers)
+        ${CMAKE_HOME_DIRECTORY}/src/segcore/load_index_c_test.cpp
+        ${CMAKE_HOME_DIRECTORY}/src/segcore/segment_c_test.cpp
+        ${CMAKE_HOME_DIRECTORY}/src/grep/SegmentGrepTest.cpp
+        ${CMAKE_HOME_DIRECTORY}/src/exec/expression/TextMatchCacheTest.cpp
+        ${CMAKE_HOME_DIRECTORY}/src/exec/expression/ExprCacheFlightTextTest.cpp
+        ${CMAKE_HOME_DIRECTORY}/src/segcore/SegmentTextFieldLoadTest.cpp
+        ${CMAKE_HOME_DIRECTORY}/src/segcore/SegmentTextMatchTest.cpp
+        # Overlapping TU-local helpers / heavy standalone test TUs
+        ${CMAKE_HOME_DIRECTORY}/src/common/OffsetMappingTest.cpp
+        ${CMAKE_HOME_DIRECTORY}/src/grep/GrepFaultTest.cpp
+        ${CMAKE_HOME_DIRECTORY}/src/indexbuilder/VectorDiskBuildSessionTest.cpp
+        ${CMAKE_HOME_DIRECTORY}/src/mmap/VortexColumnTest.cpp
+        ${CMAKE_HOME_DIRECTORY}/src/query/SearchBruteForceSparseTest.cpp
+        ${CMAKE_HOME_DIRECTORY}/src/segcore/vector_index_c_test.cpp
+        ${CMAKE_HOME_DIRECTORY}/src/storage/ArrowFileSystemChunkManagerTest.cpp
+        test_exec.cpp
+        test_search_group_by.cpp
+        test_sealed.cpp
+        test_element_filter.cpp
+        test_query_group_by.cpp
+        PROPERTIES SKIP_UNITY_BUILD_INCLUSION ON)
+
     # Batch unit test TUs to avoid re-parsing internal Milvus headers
     # (SegmentInterface, ChunkedSegmentSealedImpl, Expr, DataGen, etc.)
     # hundreds of times.
