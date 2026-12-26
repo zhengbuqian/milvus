@@ -403,6 +403,122 @@ TEST(SortedIndexReaderTest, MembershipMatchesScanAfterHeapAndMmapReload) {
         {dictionary[4], dictionary[2], "missing", "", dictionary[2]});
 }
 
+// IN and NOT IN against brute force with one less than, exactly and one more
+// than kLockstepMinQueries distinct values in the key range, which decides
+// between the gallop and the lockstep search. Values outside the key range and
+// duplicates do not count; absent values in the range do. Each list is also
+// checked reversed, with every value twice and shuffled with duplicates, which
+// take the sorted copy.
+template <typename T>
+void
+ExpectThresholdListsMatchBruteForce(const std::string& name) {
+    constexpr size_t kRows = 3000;
+    constexpr size_t kThreshold = milvus::index::detail::kLockstepMinQueries;
+    std::mt19937_64 rng(20261226);
+    // Keys three apart with runs of 1 to 5 rows, in shuffled row order.
+    std::vector<ScalarTestValue<T>> rows;
+    std::vector<T> keys;
+    for (int64_t k = 0; rows.size() < kRows; ++k) {
+        keys.push_back(static_cast<T>(3 * k - 1500));
+        for (int64_t i = 0; i <= k % 5 && rows.size() < kRows; ++i) {
+            rows.push_back(keys.back());
+        }
+    }
+    std::shuffle(rows.begin(), rows.end(), rng);
+    const auto absent = [&](size_t i) { return static_cast<T>(keys[i] + 1); };
+    const std::vector<T> outside{static_cast<T>(keys.front() - 100),
+                                 static_cast<T>(keys.front() - 1),
+                                 static_cast<T>(keys.back() + 1),
+                                 static_cast<T>(keys.back() + 100)};
+    std::vector<std::pair<std::string, std::vector<T>>> lists;
+    for (size_t count : {kThreshold - 1, kThreshold, kThreshold + 1}) {
+        const auto suffix = "_" + std::to_string(count);
+        std::vector<T> consecutive(keys.begin() + 10,
+                                   keys.begin() + 10 + count);
+        std::vector<T> spread;
+        for (size_t i = 0; i < count; ++i) {
+            spread.push_back(keys[i * (keys.size() - 1) / (count - 1)]);
+        }
+        std::vector<T> near_start_and_far;
+        for (size_t i = 0; i + 1 < count; ++i) {
+            near_start_and_far.push_back(keys[1 + 2 * i]);
+        }
+        near_start_and_far.push_back(keys[keys.size() - 3]);
+        std::vector<T> half_absent;
+        for (size_t i = 0; i < count; ++i) {
+            half_absent.push_back(i % 2 ? absent(40 + 7 * i)
+                                        : keys[40 + 7 * i]);
+        }
+        auto with_outside = near_start_and_far;
+        with_outside.insert(with_outside.end(), outside.begin(), outside.end());
+        lists.emplace_back("consecutive" + suffix, consecutive);
+        lists.emplace_back("spread" + suffix, spread);
+        lists.emplace_back("near_start_and_far" + suffix, near_start_and_far);
+        lists.emplace_back("half_absent" + suffix, half_absent);
+        lists.emplace_back("with_outside" + suffix, with_outside);
+    }
+    for (const auto& suffix : {std::string{}, std::string{"Mmap"}}) {
+        const auto& backend = ScalarReaderBackends().Get<T>(name + suffix);
+        for (bool nulls : {false, true}) {
+            SCOPED_TRACE(::testing::Message()
+                         << name << suffix << " nulls=" << nulls);
+            ScalarTestData<T> data(rows);
+            if (nulls) {
+                for (size_t row = 0; row < kRows; row += 4) {
+                    data.validity.reset(row);
+                }
+            }
+            const ScalarTestInput<T> input(data);
+            auto reader = OpenV3(backend,
+                                 SerializeV3(*backend.Build(input.View())),
+                                 {.row_count = kRows});
+            ASSERT_NE(reader, nullptr);
+            const auto* predicate =
+                dynamic_cast<const IScalarPredicateReader<T>*>(reader.get());
+            ASSERT_NE(predicate, nullptr);
+            for (const auto& [list_name, list] : lists) {
+                auto increasing = list;
+                std::sort(increasing.begin(), increasing.end());
+                std::vector<T> repeated;
+                for (const T v : increasing) {
+                    repeated.insert(repeated.end(), {v, v});
+                }
+                auto shuffled = repeated;
+                std::shuffle(shuffled.begin(), shuffled.end(), rng);
+                const std::pair<const char*, std::vector<T>> orders[] = {
+                    {"increasing", increasing},
+                    {"reversed", {increasing.rbegin(), increasing.rend()}},
+                    {"repeated", repeated},
+                    {"shuffled", shuffled}};
+                for (const auto& [order, queries] : orders) {
+                    SCOPED_TRACE(list_name + ":" + order);
+                    const auto in =
+                        predicate->In(queries.size(), queries.data());
+                    const auto not_in =
+                        predicate->NotIn(queries.size(), queries.data());
+                    ASSERT_EQ(in.size(), kRows);
+                    ASSERT_EQ(not_in.size(), kRows);
+                    for (size_t row = 0; row < kRows; ++row) {
+                        const bool hit =
+                            std::binary_search(increasing.begin(),
+                                               increasing.end(),
+                                               static_cast<T>(rows[row]));
+                        ASSERT_EQ(in[row], data.validity[row] && hit) << row;
+                        ASSERT_EQ(not_in[row], data.validity[row] && !hit)
+                            << row;
+                    }
+                }
+            }
+        }
+    }
+}
+
+TEST(SortedIndexReaderTest, MembershipAroundTheLockstepThresholdMatchesScan) {
+    ExpectThresholdListsMatchBruteForce<int64_t>("SortedInt64");
+    ExpectThresholdListsMatchBruteForce<int32_t>("SortedInt32");
+    ExpectThresholdListsMatchBruteForce<double>("SortedDouble");
+}
+
 // Range, ==, !=, IN and NOT IN against brute force over `rows`, of which only
 // the rows set in `validity` hold their value. `pivots` are comparison and
 // range bounds; IN sets are single pivots, pivot prefixes, alternate pivots
