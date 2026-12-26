@@ -28,11 +28,13 @@
 #include <fcntl.h>
 #include <filesystem>
 #include <fstream>
+#include <functional>
 #include <iterator>
 #include <limits>
 #include <map>
 #include <memory>
 #include <optional>
+#include <random>
 #include <span>
 #include <string>
 #include <sys/mman.h>
@@ -1379,6 +1381,275 @@ TEST(SortedIndexReaderTest, StringBlockOperationsAgreeAcrossLayouts) {
                 EXPECT_EQ(rows, expected);
                 EXPECT_EQ(more, taken < latest.size());
             }
+        }
+    }
+}
+
+// IN and NOT IN with lists long enough for the lockstep search, against brute
+// force: on the packed layout that loading creates, on the heap and in a
+// mapped file, with and without the row -> position map, with and without
+// nulls, and through MarkMembership, which partial loading calls per block.
+// The heap layout of a built index, which keeps the gallop, gives the same
+// rows.
+TEST(SortedIndexReaderTest, StringMembershipOfLongListsMatchesBruteForce) {
+    constexpr size_t kRows = 4000;
+    std::mt19937_64 rng(20261229);
+    // Short keys, keys after a prefix longer than the inline comparison, and
+    // values that compare specially.
+    std::vector<std::string> dictionary{"",
+                                        std::string(1, '\0'),
+                                        std::string("a\0b", 3),
+                                        "\x80",
+                                        "\xff\xff",
+                                        "中文"};
+    for (int i = 0; i < 1500; ++i) {
+        dictionary.push_back(fmt::format("k{:010}", rng() % 4000000000));
+        dictionary.push_back(std::string(30, 'p') +
+                             fmt::format("{:06}", rng() % 1000000));
+    }
+    std::sort(dictionary.begin(), dictionary.end());
+    dictionary.erase(std::unique(dictionary.begin(), dictionary.end()),
+                     dictionary.end());
+    std::vector<std::string> values;
+    for (size_t row = 0; row < kRows; ++row) {
+        values.push_back(dictionary[rng() % dictionary.size()]);
+    }
+    // Values of the column, values between them that it does not hold, and
+    // values above its last value.
+    std::vector<std::string> absent;
+    for (const auto& value : dictionary) {
+        absent.push_back(value + '\x01');
+    }
+    absent.push_back(std::string(3, '\xff'));
+    const auto pick = [&](size_t count, size_t present_in_32) {
+        std::vector<std::string> list;
+        for (size_t i = 0; i < count; ++i) {
+            list.push_back(rng() % 32 < present_in_32
+                               ? values[rng() % values.size()]
+                               : absent[rng() % absent.size()]);
+        }
+        return list;
+    };
+    std::vector<std::vector<std::string>> lists;
+    for (size_t count : {1, 2, 3, 4, 64, 65, 200, 1500, 4000}) {
+        for (size_t present_in_32 : {32, 16, 1}) {
+            auto list = pick(count, present_in_32);
+            lists.push_back(list);
+            // The plan parser's form: sorted, without duplicates.
+            std::sort(list.begin(), list.end());
+            list.erase(std::unique(list.begin(), list.end()), list.end());
+            lists.push_back(list);
+        }
+    }
+    lists.push_back(dictionary);
+
+    const auto& backend =
+        ScalarReaderBackends().Get<std::string_view>("SortedVarchar");
+    const auto& mmap_backend =
+        ScalarReaderBackends().Get<std::string_view>("SortedVarcharMmap");
+    for (bool nulls : {false, true}) {
+        SCOPED_TRACE(::testing::Message() << "nulls=" << nulls);
+        ScalarTestData<std::string_view> data(values);
+        if (nulls) {
+            for (size_t row = 0; row < kRows; row += 3) {
+                data.validity.reset(row);
+            }
+        }
+        std::map<std::string, SortedStringPostingList> postings;
+        for (size_t row = 0; row < kRows; ++row) {
+            if (data.validity[row]) {
+                postings[values[row]].push_back(static_cast<uint32_t>(row));
+            }
+        }
+        std::vector<std::string> heap_values;
+        std::vector<SortedStringPostingList> heap_postings;
+        for (const auto& [value, rows] : postings) {
+            heap_values.push_back(value);
+            heap_postings.push_back(rows);
+        }
+        const ScalarTestInput<std::string_view> input(data);
+        const auto persisted = SerializeV3(*backend.Build(input.View()));
+        const auto packed = SortedStringLayout::FromPackedHeap(
+            persisted.entries.at(std::string(sort_format::kIndexData)));
+        const auto heap = SortedStringLayout::FromHeap(
+            std::move(heap_values), std::move(heap_postings), kRows);
+        const std::pair<const char*, IIndexReaderBasePtr> readers[] = {
+            {"loaded", OpenV3(backend, persisted, {.row_count = kRows})},
+            {"loaded_mmap",
+             OpenV3(mmap_backend,
+                    SerializeV3(*mmap_backend.Build(input.View())),
+                    {.row_count = kRows})},
+            {"packed", OpenStringReader(packed, data.validity, false)},
+            {"heap_positions", OpenStringReader(heap, data.validity, true)},
+            {"heap", OpenStringReader(heap, data.validity, false)}};
+        const sorted_reader_detail::SortedStorageView<std::string_view> view(
+            sorted_reader_detail::SortedStorageView<std::string_view>::OpenArgs{
+                packed});
+        TargetBitmap initial(kRows, false);
+        for (size_t row = 0; row < kRows; row += 7) {
+            initial.set(row);
+        }
+
+        for (size_t l = 0; l < lists.size(); ++l) {
+            SCOPED_TRACE(::testing::Message() << "list=" << l);
+            const std::vector<std::string_view> list(lists[l].begin(),
+                                                     lists[l].end());
+            auto sorted = lists[l];
+            std::sort(sorted.begin(), sorted.end());
+            TargetBitmap hit(kRows, false);
+            for (size_t row = 0; row < kRows; ++row) {
+                if (std::binary_search(
+                        sorted.begin(), sorted.end(), values[row])) {
+                    hit.set(row);
+                }
+            }
+            for (const auto& [name, reader] : readers) {
+                SCOPED_TRACE(name);
+                ASSERT_NE(reader, nullptr);
+                const auto* predicate = dynamic_cast<
+                    const IScalarPredicateReader<std::string_view>*>(
+                    reader.get());
+                ASSERT_NE(predicate, nullptr);
+                const auto in = predicate->In(list.size(), list.data());
+                const auto not_in = predicate->NotIn(list.size(), list.data());
+                ASSERT_EQ(in.size(), kRows);
+                ASSERT_EQ(not_in.size(), kRows);
+                for (size_t row = 0; row < kRows; ++row) {
+                    ASSERT_EQ(in[row], data.validity[row] && hit[row]) << row;
+                    ASSERT_EQ(not_in[row], data.validity[row] && !hit[row])
+                        << row;
+                }
+            }
+            for (bool match : {true, false}) {
+                SCOPED_TRACE(::testing::Message() << "mark=" << match);
+                auto result = initial.clone();
+                view.MarkMembership(result, list.size(), list.data(), match);
+                for (size_t row = 0; row < kRows; ++row) {
+                    const bool marked = data.validity[row] && hit[row];
+                    ASSERT_EQ(result[row],
+                              match ? initial[row] || marked
+                                    : initial[row] && !marked)
+                        << row;
+                }
+            }
+        }
+    }
+}
+
+// VisitMatches, which the blocked reader calls per key block with the keys
+// between the block's first and last value, against brute force on the packed
+// layout that loading creates, the heap layout and a layout of another type.
+// On the packed layout, lists of at least kLockstepMinStringQueries keys with
+// at least kLockstepMinValuesPerQuery values per key run the lockstep search
+// and the other lists the gallop; the other layouts gallop.
+TEST(SortedIndexReaderTest, StringVisitMatchesAgreeAcrossLayouts) {
+    constexpr size_t kValues = 600;
+    // Short values, and values after a prefix longer than the inline
+    // comparison.
+    std::vector<std::string> sorted;
+    for (size_t i = 0; i < kValues; ++i) {
+        sorted.push_back(i % 3 ? fmt::format("v{:04}", i)
+                               : std::string(20, 'p') + std::to_string(i));
+    }
+    std::sort(sorted.begin(), sorted.end());
+    std::vector<SortedStringPostingList> postings(kValues);
+    std::vector<std::string> values(kValues);
+    for (size_t i = 0; i < kValues; ++i) {
+        // Value i holds row (7 * i) % kValues.
+        const size_t row = 7 * i % kValues;
+        values[row] = sorted[i];
+        postings[i].push_back(static_cast<uint32_t>(row));
+    }
+    ScalarTestData<std::string_view> data(values);
+    const auto& backend =
+        ScalarReaderBackends().Get<std::string_view>("SortedVarchar");
+    const ScalarTestInput<std::string_view> input(data);
+    const auto persisted = SerializeV3(*backend.Build(input.View()));
+    const auto packed = SortedStringLayout::FromPackedHeap(
+        persisted.entries.at(std::string(sort_format::kIndexData)));
+    ASSERT_EQ(packed->UniqueCount(), kValues);
+    const std::pair<const char*, std::shared_ptr<const SortedStringLayout>>
+        layouts[] = {
+            {"packed", packed},
+            {"heap", SortedStringLayout::FromHeap(sorted, postings, kValues)},
+            {"other", std::make_shared<ForwardingStringLayout>(packed)}};
+
+    // Ordinals of the sorted values; absent(i) lies between values i and
+    // i + 1.
+    const auto absent = [&](size_t i) { return sorted[i] + '\x01'; };
+    const auto ordinals =
+        [](std::initializer_list<std::pair<size_t, size_t>> ranges,
+           size_t step = 1) {
+            std::vector<size_t> picked;
+            for (const auto& [first, end] : ranges) {
+                for (size_t i = first; i < end; i += step) {
+                    picked.push_back(i);
+                }
+            }
+            return picked;
+        };
+    std::vector<std::pair<std::string, std::vector<std::string>>> lists;
+    const auto add = [&](std::string name,
+                         const std::vector<size_t>& present,
+                         const std::vector<size_t>& missing = {}) {
+        std::vector<std::string> list;
+        for (const auto i : present) {
+            list.push_back(sorted[i]);
+        }
+        for (const auto i : missing) {
+            list.push_back(absent(i));
+        }
+        std::sort(list.begin(), list.end());
+        lists.emplace_back(std::move(name), std::move(list));
+    };
+    add("every value", ordinals({{0, kValues}}));
+    add("first", {0});
+    add("last", {kValues - 1});
+    add("first and last", {0, kValues - 1});
+    const size_t threshold = milvus::index::detail::kLockstepMinStringQueries;
+    for (size_t count = 1; count <= threshold + 2; ++count) {
+        add("near the start " + std::to_string(count),
+            ordinals({{1, 1 + 3 * count}}, 3));
+        add("spread " + std::to_string(count),
+            ordinals({{5, kValues}}, kValues / count));
+        add("absent " + std::to_string(count), {}, ordinals({{2, 2 + count}}));
+    }
+    // kValues / kLockstepMinValuesPerQuery keys and one more.
+    const size_t dense =
+        kValues / milvus::index::detail::kLockstepMinValuesPerQuery;
+    add("density boundary", ordinals({{1, 1 + 4 * dense}}, 4));
+    add("dense", ordinals({{1, 2 + 3 * dense}}, 3));
+    add("every other value", ordinals({{0, kValues}}, 2));
+    add("mostly absent",
+        ordinals({{3, kValues}}, 97),
+        ordinals({{0, kValues - 1}}, 5));
+
+    for (const auto& [name, layout] : layouts) {
+        SCOPED_TRACE(name);
+        const sorted_reader_detail::SortedStorageView<std::string_view> view(
+            sorted_reader_detail::SortedStorageView<std::string_view>::OpenArgs{
+                layout});
+        for (const auto& [list_name, list] : lists) {
+            SCOPED_TRACE(list_name);
+            ASSERT_TRUE(std::adjacent_find(
+                            list.begin(), list.end(), std::greater_equal<>()) ==
+                        list.end());
+            ASSERT_FALSE(list.empty());
+            ASSERT_GE(list.front(), sorted.front());
+            ASSERT_LE(list.back(), sorted.back());
+            const std::vector<std::string_view> keys(list.begin(), list.end());
+            std::vector<size_t> visited;
+            view.VisitMatches(keys, [&](size_t first, size_t end) {
+                EXPECT_EQ(end, first + 1);
+                visited.push_back(first);
+            });
+            std::vector<size_t> expected;
+            for (size_t i = 0; i < kValues; ++i) {
+                if (std::binary_search(list.begin(), list.end(), sorted[i])) {
+                    expected.push_back(i);
+                }
+            }
+            EXPECT_EQ(visited, expected);
         }
     }
 }
